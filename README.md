@@ -15,7 +15,7 @@ A Unitree G1 humanoid in your browser. Take it apart down to the motor screws, c
 - **Shove it, or throw a ball.** It leans, takes a step, or falls and gets hoisted by its shoulder loops.
 - **Study a joint.** The bars at the edge show how far each of the 29 joints turns.
 
-The robot keeps doing what it is told with parts missing. Taking parts off is visual: weight and balance stay those of the whole robot.
+Taking things off has consequences. White panels only cover the frame, so nothing happens. Take out a piece of the frame and everything below it falls off: the simulation is rebuilt on the spot, the leg lies on the floor and the robot falls. Take out a motor and the joint goes limp. Take out the battery and it collapses.
 
 ## Run it
 
@@ -34,7 +34,7 @@ npm run dev
 | Motor types and gear ratios | Unitree's [motor table](https://github.com/unitreerobotics/unitree_ros/blob/master/robots/g1_description/motor_info.md) |
 | Walking and catching its balance | The G1 controller from [MuJoCo Playground](https://github.com/google-deepmind/mujoco_playground) |
 | Standing moves and balance | `src/life.js` and `src/commands.js` |
-| Insides of the motors, face plate, colours | Our drawing. Unitree does not publish these |
+| Inner frame, computer, cables, insides of the motors, face plate, colours | Our drawing. Unitree does not publish these |
 
 ## Credits
 

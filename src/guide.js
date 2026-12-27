@@ -5,5 +5,5 @@ export const GUIDE = [
   ['ankle', 'Ankles', 'There is no motor in the foot. The ankle motors sit up in the shin and move the foot with two rods. Less weight at the end of the leg means faster steps.'],
   ['balance', 'Balance', 'Motion sensors in the pelvis and chest feel every tilt. To stay up, the robot presses with its toes or heels. When that is not enough, it takes a step. Throw a ball and see.'],
   ['walk', 'Walking', 'Nobody drew these steps. A neural network learned them in simulation by trial and error. 50 times a second it reads 103 numbers about the body and answers with a target for each of the 29 joints.'],
-  ['xray', 'Inside', 'The white shells cover the motors. Look through them: wherever the body bends, a motor sits inside. The motors here are our drawing, placed at the real joints.'],
+  ['xray', 'Inside', 'White panels are clothes. Under them a frame carries the load and a motor sits wherever the body bends. Take a panel off and nothing happens. Take a piece of the frame and the limb falls off. The frame and motors here are our drawing.'],
 ];

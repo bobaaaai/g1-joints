@@ -7,6 +7,7 @@ import { VISOR } from './parts.js';
 import { COMMANDS } from './commands.js';
 import { WALKS } from './life.js';
 import { finishes, own } from './finish.js';
+import { frames } from './frame.js';
 import { GUIDE } from './guide.js';
 import { QUIZ } from './quiz.js';
 import { understand } from './talk.js';
@@ -50,12 +51,26 @@ robot.meshes.push(visor);
 // A ring of light in the face plate shows the mood: blue is fine, orange is falling, dark is off.
 const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.022, 10, 90).rotateY(Math.PI / 2).translate(0.8, 0, 0), new THREE.MeshBasicMaterial({ color: '#7cc4ff', toneMapped: false }));
 visor.add(halo);
+// The frame under the panels: hidden until a panel comes off.
+const framed = new Map();
+const cableMat = new THREE.MeshPhysicalMaterial({ color: '#ff5a2b', roughness: 0.45, clearcoat: 0.4 }), boardMat = new THREE.MeshStandardMaterial({ color: '#14694c', roughness: 0.45 });
+for (const [link, f] of Object.entries(frames())) {
+  const main = robot.meshes.find((m) => m.userData.link === link && m.userData.move?.lengthSq() < 1e-6), size = f.sets.alloy.computeBoundingBox() ?? f.sets.alloy.boundingBox.getSize(V3());
+  const m = new THREE.Mesh(f.sets.alloy, own('alloy'));
+  m.name = `${link}.frame`;
+  m.userData = { joint: main.userData.joint, link, frame: true, home: V3(), move: V3(), part: { name: f.name, note: f.note, region: main.userData.part.region, finish: 'alloy', drawn: true, size: size.toArray().map((v) => Math.round(v * 1000)) } };
+  for (const [k, mat] of [['dark', own('dark')], ['pcb', boardMat], ['cable', cableMat]]) if (f.sets[k]) { const c = new THREE.Mesh(f.sets[k], mat); c.userData.owner = m; c.castShadow = c.receiveShadow = true; m.add(c); }
+  m.castShadow = m.receiveShadow = true;
+  main.parent.add(m);
+  robot.meshes.push(m);
+  framed.set(link, { frame: m, main });
+}
 const ORANGE = new THREE.Color('#ff4b1f');
 for (const m of robot.meshes) { Object.assign(m.userData, { parent: m.parent, homeQ: m.quaternion.clone(), homeS: m.scale.clone(), off: 0, offTo: 0 }); m.material.emissive = new THREE.Color(0, 0, 0); m.userData.paint = m.material.color.clone(); }
 
 const motors = makeMotors(robot);
 scene.add(motors.group);
-const REAL = robot.meshes.length - 1, DRAWN = motors.pieces + 1;
+const REAL = robot.meshes.length - 1 - framed.size, DRAWN = motors.pieces + 1;
 
 // Two ropes for lifting it by the shoulder loops.
 const ropes = [1, -1].map((s) => {
@@ -149,6 +164,7 @@ function goHome({ instant = false } = {}) {
 }
 function select(id, { instant = false } = {}) {
   chosen = null;
+  if (broken()) whole();
   if (mode === 'alive') {
     base.x = life.data.qpos[0]; base.y = life.data.qpos[1]; base.yaw = life.heading();
     startBlend();
@@ -213,6 +229,7 @@ function order(name) {
   if (mode === 'joint') {
     startBlend();
     life.place(base.x, base.y, base.yaw);
+    harmDone = '';
     mode = 'alive';
     demo = null;
     endSweep();
@@ -226,7 +243,7 @@ function order(name) {
 }
 const MOOD = {
   walker: 'Taking steps to catch its balance.', fallen: 'It fell. Two ropes will lift it by the shoulder loops.', lift: 'Hoisted by its shoulder loops, the way test stands do it.',
-  off: 'No current in the motors, so nothing holds it up. Press Stand to lift it.',
+  off: 'No current in the motors, so nothing holds it up. Press Stand to lift it.', hang: 'Its leg is broken, so the ropes hold it. It still does what it can. Put the leg back and it stands up.',
 };
 const HOWTO = coarse ? 'Real physics. Drag a limb to shove it.' : 'Real physics. Grab any limb and shove it.';
 
@@ -239,12 +256,18 @@ function card() {
     const m = chosen.mesh, { part, link } = m.userData;
     say($('#name'), part.name); say($('#does'), part.note);
     facts([['Where', part.region], ['Size', `${part.size.join(' × ')} mm`], ['Shape', part.drawn ? 'Our drawing' : 'Unitree’s open model']]);
+    const e = effect(m);
+    facts([['Where', part.region], ['Size', `${part.size.join(' × ')} mm`], ['Shape', part.drawn ? 'Our drawing' : 'Unitree’s open model'], ['If it is gone', e.short]]);
     acts.append(button('Take it off', () => { chosen = null; remove([m]); }, 'main'));
-    const limb = part.finish === 'shell' || ARM.test(link) ? wholeOf(m) : null, moving = u0(m) || /motor/i.test(part.name);
-    if (limb) acts.append(button(limb.label, () => { chosen = null; remove(limb.list); }));
-    const [k] = motorsOf(link);
+    const limb = limbOf(link), [k] = motorsOf(link), moving = u0(m) || /motor/i.test(part.name);
+    if (limb && !severed.has(limb.link)) acts.append(button(`Detach the ${limb.name}`, () => { chosen = null; sever(limb.link); }));
     if (k && moving) acts.append(button('Open the motor', () => openMotor(k)));
     if (m.userData.joint && !part.drawn && u0(m)) acts.append(button('Show how it turns', () => select(m.userData.joint)));
+  } else if (chosen && !chosen.motor.open && apart < 0.5) {
+    const k = chosen.motor;
+    say($('#name'), `${nameOf(k.joint.id)} motor`); say($('#does'), `${doesOf(k.joint.id)}. Without it the joint goes limp.`);
+    facts([['Type and gear', `${k.type}, ${k.ratio}:1`], ['Torque limit', `${k.joint.torque} N·m`], ['Shape', 'Our drawing']]);
+    acts.append(button('Take the motor out', () => { chosen = null; k.pulled = true; sound.click(); tray(); hurt(`The ${nameOf(k.joint.id).toLowerCase()} has no motor now, so it hangs loose.`); card(); }, 'main'), button('Open it up', () => openMotor(k)));
   } else if (chosen && !(note && !wide.matches)) {
     const { motor: k, layer } = chosen, [name, text] = LAYERS[layer];
     say($('#name'), name); say($('#does'), text);
@@ -274,12 +297,12 @@ function aliveCard(dt) {
   if (chosen || mode !== 'alive' || waiting || (note && !wide.matches)) return;
   const { mode: m, command } = life.state, d = life.data;
   const c = COMMANDS[command] ?? WALKS[command];
-  say($('#name'), m === 'off' ? 'Powered off' : m === 'fallen' ? 'Down' : m === 'lift' ? 'Getting up' : m === 'walker' && !WALKS[command] ? (life.state.stopping ? 'Stopping' : 'Recovering') : c?.doing ?? 'Standing');
-  say($('#does'), life.state.stopping ? 'A walking robot cannot freeze at once. It takes a few more steps first.' : MOOD[m] && !(m === 'walker' && WALKS[command]) ? MOOD[m] : HOWTO);
+  say($('#name'), m === 'off' ? (life.harm.dark ? 'No power' : 'Powered off') : m === 'hang' ? 'Hanging' : m === 'fallen' ? 'Down' : m === 'lift' ? 'Getting up' : m === 'walker' && !WALKS[command] ? (life.state.stopping ? 'Stopping' : 'Recovering') : c?.doing ?? 'Standing');
+  say($('#does'), life.harm.dark ? 'The battery feeds every motor. Put it back and the robot gets up.' : life.state.stopping ? 'A walking robot cannot freeze at once. It takes a few more steps first.' : MOOD[m] && !(m === 'walker' && WALKS[command]) ? MOOD[m] : HOWTO);
   if ((slow -= dt) > 0) return;
   slow = 0.25;
   let best = 0, who = 0;
-  for (let i = 0; i < 29; i++) { const f = Math.abs(d.actuator_force[i]); if (f > best) { best = f; who = i; } }
+  for (let i = 0; i < 29; i++) { const f = Math.abs(life.force(i)); if (f > best) { best = f; who = i; } }
   facts([['Speed', `${Math.hypot(d.qvel[0], d.qvel[1]).toFixed(1)} m/s`], ['Hardest working motor', m === 'off' ? 'none' : `${nameOf(life.names[who])}, ${Math.round(best)} N·m`]]);
 }
 
@@ -287,23 +310,73 @@ function aliveCard(dt) {
 const removed = new Set();
 const u0 = (m) => m.userData.move.lengthSq() < 1e-6; // the main piece of a link
 const lifted = (m) => m.userData.fly || m.userData.gone;
+const severed = new Set();      // limbs cut off whole
+let harmDone = '', harmTalk = 0;
+const LIMB = { hip: 'hip_pitch_link', knee: 'hip_pitch_link', ankle: 'hip_pitch_link', shoulder: 'shoulder_pitch_link', elbow: 'shoulder_pitch_link', wrist: 'shoulder_pitch_link' };
+const limbOf = (link) => { const m = link.match(/^(left|right)_(hip|knee|ankle|shoulder|elbow|wrist)/); return m ? { link: `${m[1]}_${LIMB[m[2]]}`, name: `${m[1]} ${/shoulder/.test(LIMB[m[2]]) ? 'arm' : 'leg'}` } : null; };
+// What the robot loses with a part.
+function effect(m) {
+  const { link, frame, part } = m.userData, side = link.match(/^(left|right)_/)?.[0] ?? '', leg = /hip|knee|ankle/.test(link), n = m.name;
+  const falls = leg ? 'The leg below falls off and it cannot stand.' : /shoulder|elbow|wrist/.test(link) ? 'The arm below falls off. The weight shifts, so it may stumble.' : 'The whole robot collapses.';
+  const cutHere = { gone: link, dark: !side, short: leg ? 'the leg below falls off' : side ? 'the arm below falls off' : 'the robot collapses', say: falls };
+  if (/^torso_link\.1$/.test(n)) return { dark: true, short: 'no power at all', say: 'No battery, no power. Every motor goes limp at once.' };
+  if (/knee_link\.(4|6|7)$|ankle_roll_link\.4$/.test(n)) return { limp: [`${side}ankle_pitch`, `${side}ankle_roll`], short: 'the ankle goes limp', say: 'Nothing moves the foot now, so it cannot balance.' };
+  if (/hip_yaw_link\.1$/.test(n)) return { limp: [`${side}knee`], short: 'the knee goes limp', say: 'The knee motor went with its housing. The knee folds.' };
+  if (/^torso_link\.1[01]$/.test(n)) { const s = n.endsWith('0') ? 'left' : 'right'; return { limp: [`${s}_shoulder_pitch`], short: `the ${s} arm hangs down`, say: `The ${s} arm lost its shoulder motor and just hangs.` }; }
+  if (/^torso_link\.(7|12|13)$/.test(n)) return { limp: ['waist_roll', 'waist_pitch'], short: 'the waist folds', say: 'Nothing holds the chest upright now.' };
+  if (/^torso_link\.9$|^waist_yaw_link\.1$/.test(n)) return { gone: 'waist_roll_link', dark: true, short: 'the chest falls off', say: 'The chest was standing on this.' };
+  if (frame || (u0(m) && !framed.has(link))) return cutHere;
+  if (framed.get(link)?.main === m) return { short: 'nothing, the frame holds', say: `Only a panel. The ${framed.get(link).frame.userData.part.name.toLowerCase()} underneath carries the load, so it keeps going.` };
+  return { short: 'it keeps working', say: `${part.name} is off. Nothing depends on it, so the robot keeps going.` };
+}
+const broken = () => severed.size || motors.list.some((k) => k.pulled) || [...removed].some((m) => { const e = effect(m); return e.gone || e.limp || e.dark; });
+const damage = () => {
+  const d = { gone: new Set(), loose: new Set(severed), limp: new Set(motors.list.filter((k) => k.pulled).map((k) => k.joint.id)), dark: false };
+  for (const m of removed) { if (m.userData.owner) continue; const e = effect(m); if (e.gone) d.gone.add(e.gone); for (const j of e.limp ?? []) d.limp.add(j); d.dark ||= !!e.dark; }
+  return d;
+};
+const tell = (text) => { answer(safe(text)); clearTimeout(harmTalk); harmTalk = setTimeout(() => { if (!queue.length && !now && !quiz) answer(null); }, 6500); };
+function hurt(text) { if (text) tell(text); if (broken() && mode !== 'alive') order('stand'); }
+function sever(link) { severed.add(link); sound.click(); tray(); const { name } = limbOf(link); hurt(/arm/.test(name) ? `The ${name} is off. The weight shifts, so it may stumble, then it carries on with the other one.` : `The ${name} is off. Nobody stands on one leg for long.`); card(); }
+const snap = new Map(); // limbs on their way back
+function operate(dt) {
+  if (mode !== 'alive' || !life || blend.w < 1) return;
+  const d = damage(), sign = JSON.stringify([[...d.gone].sort(), [...d.loose].sort(), [...d.limp].sort(), d.dark]);
+  if (sign === harmDone || (!harmDone && sign === '[[],[],[],false]')) return;
+  const before = new Map([...life.harm.loose].map((l) => [l, life.pose(l)])), dark = life.harm.dark;
+  life.operate({ ...d, wake: dark && !d.dark });
+  harmDone = sign;
+  for (const [l, p] of before) if (!life.harm.loose.has(l)) snap.set(l, { w: 1, p: V3(...p.p), q: new THREE.Quaternion(p.q[1], p.q[2], p.q[3], p.q[0]) });
+  for (const l of life.harm.loose) snap.delete(l);
+}
 function remove(list) {
   let i = 0;
+  const all = [];
   for (const m of list) {
     if (!m || lifted(m)) continue;
+    all.push(m);
+    const e = effect(m), { link } = m.userData;
+    // What is screwed to it goes with it.
+    const along = e.gone ? robot.meshes.filter((x) => (x.userData.link === e.gone || x.userData.link === link) && x !== m) : m.name === 'torso_link' ? robot.meshes.filter((x) => x.name === 'logo_link') : m.name === 'head_link' ? [visor] : m.name === 'torso_link.1' ? robot.meshes.filter((x) => /^torso_link\.(2|3|6|8)$/.test(x.name)) : [];
+    for (const x of along) if (!lifted(x) && !list.includes(x)) { x.userData.owner = m; all.push(x); }
+  }
+  for (const m of all) {
     const u = m.userData, out = u.move.clone().transformDirection(u.parent.matrixWorld);
     scene.attach(m);
-    if (out.lengthSq() < 0.01) out.copy(camera.position).sub(m.position).setY(0).normalize();
-    u.fly = { t: -0.05 * i++, v: out.multiplyScalar(1.1 + Math.random() * 0.5).add(V3(0, 1.2, 0)), w: V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(9), hits: 0 };
+    if (!(out.lengthSq() > 0.01)) out.copy(camera.position).sub(m.position).setY(0).normalize();
+    u.fly = { t: -0.04 * i++, v: out.multiplyScalar(1 + Math.random() * 0.5).add(V3(0, 1.1, 0)), w: V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(8), hits: 0 };
     removed.add(m);
   }
   sound.click();
-  tray(); card();
+  tray();
+  if (list[0]) hurt(effect(list[0]).say);
+  card();
 }
 function restore(list) {
-  for (const m of list) {
+  for (const m of [...list, ...[...removed].filter((x) => list.includes(x.userData.owner))]) {
     const u = m.userData;
     if (!removed.delete(m)) continue;
+    u.owner = null;
     u.fly = null; u.gone = false; u.off = 1.4; u.offTo = 0; u.show = 0;
     u.parent.add(m);
     m.position.copy(u.home).addScaledVector(u.move, 1.4); m.quaternion.copy(u.homeQ); m.scale.copy(u.homeS);
@@ -325,36 +398,35 @@ function fly(dt) {
   }
 }
 const ARM = /shoulder|elbow|wrist/;
-function wholeOf(m) {
-  const { link } = m.userData, side = link.match(/^(left|right)_/)?.[1];
-  if (side && ARM.test(link)) return { label: `Take off the ${side} arm`, list: robot.meshes.filter((x) => x.userData.link.startsWith(side) && ARM.test(x.userData.link)) };
-  const covers = robot.meshes.filter((x) => x.userData.link === link && x !== m && !lifted(x) && x.userData.part.finish === 'shell');
-  return covers.length ? { label: 'Take off all covers here', list: [m, ...covers] } : null;
-}
 function tray() {
   const t = $('#tray');
   t.replaceChildren();
-  t.hidden = !removed.size;
-  if (!removed.size) return;
-  const text = document.createElement('span'), list = [...removed], last = list.slice(-4).reverse();
+  const pulled = motors.list.filter((k) => k.pulled), list = [...removed].filter((m) => !m.userData.owner), n = list.length + severed.size + pulled.length;
+  t.hidden = !n;
+  if (!n) return;
+  const text = document.createElement('span'), last = list.slice(-4).reverse();
   text.textContent = 'Put back:';
   t.append(text, ...last.map((m) => { const b = button(m.userData.part.name, () => restore([m]), 'one'); b.title = m.userData.part.region; return b; }));
-  if (list.length > 1) t.append(button(list.length > 4 ? `All ${list.length}` : 'All', () => restore(list)));
+  for (const l of severed) t.append(button(limbOf(l).name.replace(/^./, (c) => c.toUpperCase()), () => { severed.delete(l); sound.click(); tray(); }, 'one'));
+  for (const k of pulled) t.append(button(`${nameOf(k.joint.id)} motor`, () => { k.pulled = false; sound.click(); tray(); }, 'one'));
+  if (n > 1) t.append(button(n > 4 ? `All ${n}` : 'All', whole));
 }
 function openMotor(k) { closeMotors(); k.open = 1; chosen = { motor: k, layer: 3 }; sound.click(); card(); }
 function closeMotors() { for (const k of motors.list) k.open = 0; }
-function setApart(x) { if (x) { restore([...removed]); closeMotors(); } apartTo = x; chosen = null; if (mode === 'joint' && joint) goHome(); sound.click(); card(); }
-function whole() { xray = false; for (const m of robot.meshes) m.userData.offTo = 0; closeMotors(); setApart(0); restore([...removed]); }
+function setApart(x) { if (x) { severed.clear(); for (const k of motors.list) k.pulled = false; restore([...removed]); closeMotors(); } apartTo = x; chosen = null; if (mode === 'joint' && joint) goHome(); sound.click(); card(); }
+function whole() { xray = false; severed.clear(); for (const k of motors.list) k.pulled = false; for (const m of robot.meshes) m.userData.offTo = 0; closeMotors(); setApart(0); restore([...removed]); }
 const byWords = (key) => {
   const has = (re) => re.test(key), side = has(/left|лев/) ? 'left' : has(/right|прав/) ? 'right' : null;
   const pick = (f) => { const l = robot.meshes.filter((m) => !lifted(m) && f(m.userData, m.name)); return l.length ? l : null; };
-  if (has(/batter|батар|аккум/)) return pick((u, n) => /^torso_link\.(1|2|3|6|8)$/.test(n));
+  if (has(/batter|батар|аккум/)) return pick((u, n) => n === 'torso_link.1');
   if (has(/face|visor|mask|лиц|маск/)) return [visor];
   if (has(/head|helmet|голов|шлем/)) return pick((u, n) => n === 'head_link');
   if (has(/logo|лого/)) return pick((u, n) => n === 'logo_link');
-  if (has(/chest|torso|груд|корпус/)) return pick((u, n) => n === 'torso_link');
+  if (has(/chest|torso|груд|корпус/)) return pick((u, n) => n === (robot.meshes.find((m) => m.name === 'torso_link').userData.gone ? 'torso_link.frame' : 'torso_link'));
   if (has(/hand|кист|ладон/)) return pick((u, n) => /rubber_hand/.test(n) && (!side || n.startsWith(side)));
-  if (has(/\barm|рук/)) return pick((u) => ARM.test(u.link) && u.link.startsWith(side ?? 'left'));
+  if (has(/\barm|рук/)) return { sever: `${side ?? 'left'}_shoulder_pitch_link` };
+  if (has(/\bleg|ног/)) return { sever: `${side ?? 'left'}_hip_pitch_link` };
+  if (has(/motor|мотор/)) return { motor: motors.list.find((k) => k.joint.id === (has(/knee|колен/) ? `${side ?? 'left'}_knee` : has(/shoulder|плеч/) ? `${side ?? 'left'}_shoulder_pitch` : has(/elbow|локт/) ? `${side ?? 'left'}_elbow` : has(/hip|бедр/) ? `${side ?? 'left'}_hip_pitch` : `${side ?? 'left'}_knee`)) };
   if (has(/foot|feet|shoe|sole|стоп|ботин|подош/)) return pick((u, n) => /ankle_roll/.test(n) && (!side || n.startsWith(side)));
   if (has(/cover|shell|armou?r|cloth|панцир|обшив|крышк|корпус/)) return pick((u) => u.part.finish === 'shell' && (!side || u.link.startsWith(side)));
   const words = key.split(' ').filter((w) => w.length > 2 && !/left|right|the/.test(w));
@@ -387,7 +459,7 @@ function runQueue(dt) {
     if (step.kind === 'move') order(step.name);
     else if (step.kind === 'off') order('off');
     else if (step.kind === 'pose') { const key = `said${words++}`; COMMANDS[key] = step.make(); order(key); }
-    else if (step.kind === 'remove') remove(step.part);
+    else if (step.kind === 'remove') { if (step.part.sever) sever(step.part.sever); else if (step.part.motor) { step.part.motor.pulled = true; tray(); hurt(); } else remove(step.part); }
     else if (step.kind === 'apart') setApart(1);
     else if (step.kind === 'whole') whole();
     else if (step.kind === 'music') music(step.on);
@@ -396,6 +468,8 @@ function runQueue(dt) {
   }
   const { step } = now, body = ['move', 'pose', 'off'].includes(step.kind);
   if (body && (waiting || mode !== 'alive')) return;
+  if (body && step.kind !== 'off' && life.harm.dark) { queue = []; now = null; answer('No battery, no power. Put it back first.'); return; }
+  if (body && WALKS[step.name] && life.state.mode === 'hang' && now.t > 1.5) { queue = []; now = null; answer('It cannot walk like this. Give its leg back.'); return; }
   if (body && step.kind !== 'off' && ['lift', 'fallen', 'off'].includes(life.state.mode)) { if (life.state.mode === 'off') life.command('stand'); now.t = 0; now.x = undefined; now.again = true; return; }
   if (now.again) { now.again = false; order(step.name ?? life.state.command); }
   now.t += dt;
@@ -505,7 +579,8 @@ const pick = (e) => {
     const k = sweep?.point(joint.angle, sweep.radius).project(camera);
     if (k && Math.hypot(((k.x + 1) / 2) * stage.size.w - e.clientX, ((1 - k.y) / 2) * stage.size.h - e.clientY) < reach * 1.8) return { id: current, own: true };
   }
-  const hit = ray.intersectObjects(robot.meshes.filter((m) => !lifted(m) && !(xray && m.userData.part.finish === 'shell')), false)[0], inner = motors.pick(ray);
+  const hit = ray.intersectObjects(robot.meshes.flatMap((m) => (m.userData.frame ? [m, ...m.children] : [m])).map((m) => m).filter((m) => (m.userData.owner?.isMesh && !m.userData.part ? m.userData.owner.visible && !lifted(m.userData.owner) : m.visible && !lifted(m)) && !(m.userData.part && xray && m.userData.part.finish === 'shell')), false)[0], inner = motors.pick(ray);
+  if (hit?.object.userData.owner && !hit.object.userData.part) hit.object = hit.object.userData.owner;
   if (inner && (!hit || inner.distance < hit.distance)) return { motor: motors.list.find((k) => k.joint.id === inner.joint), layer: inner.layer };
   if (!hit) return null;
   let own = false;
@@ -601,7 +676,7 @@ const KEYPARTS = ['head_link', 'torso_link', 'torso_link.1', 'torso_link.10', 'p
 const centre = (m) => m.localToWorld(spot.copy(m.geometry.boundingSphere.center)).clone();
 function labelSet() {
   const motorTag = (k) => ({ text: `${nameOf(k.joint.id)} motor`, at: k.centre.clone() });
-  if (chosen?.motor) return LAYERS.map(([name], i) => ({ text: name, at: motors.point(chosen.motor, i), on: i === chosen.layer }));
+  if (chosen?.motor && (chosen.motor.open || apart > 0.3)) return LAYERS.map(([name], i) => ({ text: name, at: motors.point(chosen.motor, i), on: i === chosen.layer }));
   if (apart < 0.3) return [];
   if (chosen?.mesh) {
     const { link } = chosen.mesh.userData;
@@ -682,7 +757,7 @@ function frameCamera(dt) {
     } else {
       const k = chosen.motor;
       want = k.centre.clone();
-      dist = k.R * 26 * (0.45 + 0.55 * (k.spread ?? 0));
+      dist = !k.open && apart < 0.5 ? 1.7 : k.R * 26 * (0.45 + 0.55 * (k.spread ?? 0));
       const dir = V3(0, 0, 1).transformDirection(k.base);
       az = Math.atan2(-dir.z, dir.x) + Math.PI / 2 - 0.42; el = rad(12);
       if (Math.abs(dir.y) > 0.7) az = base.yaw + rad(k.joint.id.startsWith('right') ? -60 : 60);
@@ -699,6 +774,8 @@ function frameCamera(dt) {
   } else {
     want = at.clone().setY(lerp(0.66, 0.98, Math.min(1, apart * 1.6)));
     az = base.yaw0 + rad(52); el = rad(7); dist = lerp(4.3, 6.9, Math.min(1, apart * 1.6)); shift = 0.07;
+    const lying = clamp((0.55 - life.data.qpos[2]) * 3, 0, 1); // look down at a robot on the floor
+    want.y = lerp(want.y, 0.12, lying); el = lerp(el, rad(24), lying); dist = lerp(dist, 4.6, lying);
   }
   if (apart > 0.2 && !chosen) shift = 0.07;
   const quick = mode === 'alive' ? 6 : 4.2;
@@ -723,12 +800,13 @@ function frameCamera(dt) {
 // A chosen part keeps its neighbours, everything else steps aside.
 const motorsOf = (link) => motors.list.filter((k) => k.frame.name === link || k.frame.parent?.name === link);
 function soloUpdate(dt) {
-  const on = chosen && (apart > 0.12 || chosen.motor), link = chosen?.mesh?.userData.link ?? (chosen?.motor && (chosen.motor.frame.name || chosen.motor.frame.parent?.name));
+  const on = chosen && (apart > 0.12 || (chosen.motor && chosen.motor.open)), link = chosen?.mesh?.userData.link ?? (chosen?.motor && (chosen.motor.frame.name || chosen.motor.frame.parent?.name));
   for (const m of robot.meshes) {
     const keep = !on || (chosen.mesh ? m.userData.link === link : false);
     const u = m.userData;
     if (u.gone) continue;
     if (m.material.userData.loose) m.material.userData.loose.value = Math.min(1, Math.max(u.fly ? 1 : 0, u.off * 2, apart * 2.5));
+    if (u.frame) { m.visible = !!u.fly || (keep && apart < 0.02 && (xray || !!framed.get(u.link).main.userData.gone || !!framed.get(u.link).main.userData.fly)); if (u.fly && u.fly.t > 2.3) m.visible = false; continue; }
     const glass = xray && !u.fly && u.part.finish !== 'alloy' && m !== visor;
     const o = damp(u.show ?? 1, u.fly ? (u.fly.t > 1.7 ? 0 : 1) : !keep ? 0 : glass ? 0.17 : 1, u.fly ? 5 : 9, dt);
     if (Math.abs(o - (m.userData.show ?? 1)) < 1e-4) continue;
@@ -742,26 +820,28 @@ function soloUpdate(dt) {
   const near = on ? (chosen.motor ? [chosen.motor] : motorsOf(link)) : motors.list;
   const bare = new Set([...removed].map((m) => m.userData.link));
   for (const k of motors.list) {
-    const seen = near.includes(k) && (apart > 0.02 || k.open || k.o > 0.02 || xray || bare.has(k.frame.name || k.frame.parent?.name) || bare.has(`${k.joint.id}_link`) || (k.joint.id === 'waist_pitch' && bare.has('torso_link')));
+    const home = k.frame.name || k.frame.parent?.name;
+    const seen = !k.pulled && !(life && mode === 'alive' && life.harm.gone.has(home)) && near.includes(k) && (apart > 0.02 || k.open || k.o > 0.02 || xray || bare.has(k.frame.name || k.frame.parent?.name) || bare.has(`${k.joint.id}_link`) || (k.joint.id === 'waist_pitch' && bare.has('torso_link')));
     k.show = damp(k.show ?? 0, seen ? 1 : 0, 9, dt);
   }
 }
 
-const MOODLIGHT = Object.fromEntries(Object.entries({ steady: '#6fc0ff', walker: '#ffb03a', fallen: '#ff4b1f', lift: '#8dffb0', off: '#05070a' }).map(([k, v]) => [k, new THREE.Color(v)]));
+const MOODLIGHT = Object.fromEntries(Object.entries({ steady: '#6fc0ff', hang: '#ffb03a', walker: '#ffb03a', fallen: '#ff4b1f', lift: '#8dffb0', off: '#05070a' }).map(([k, v]) => [k, new THREE.Color(v)]));
 const up = [false, false];
 // The note about a part opens right beside it.
 const cardEl = $('#card');
 let seat = null;
 function placeCard() {
-  const beside = chosen?.mesh && wide.matches && apart < 0.3;
+  const beside = chosen && !chosen.motor?.open && wide.matches && apart < 0.3;
   cardEl.classList.toggle('beside', !!beside);
   if (!beside) { cardEl.style.translate = ''; seat = null; return; }
   const { w, h } = stage.size, W = cardEl.offsetWidth, H = cardEl.offsetHeight;
+  const it = chosen.mesh ?? chosen.motor;
   const p = (chosen.mesh ? centre(chosen.mesh) : chosen.motor.centre.clone()).project(camera), px = ((p.x + 1) / 2) * w, py = ((1 - p.y) / 2) * h;
   const x = px + 120 + W < w - 190 ? px + 120 : px - 120 - W, y = clamp(py - H / 2, 80, h - H - 170);
   const at = { x: Math.max(16, x), y };
   // It lands next to the part and then stays put, so its buttons are easy to hit.
-  if (!seat || seat.of !== chosen.mesh) seat = { of: chosen.mesh, x: at.x, y: at.y, to: at, t: 0 };
+  if (!seat || seat.of !== it) seat = { of: it, x: at.x, y: at.y, to: at, t: 0 };
   if (Math.hypot(at.x - seat.to.x, at.y - seat.to.y) > (seat.t < 40 ? 4 : 160)) seat.to = at;
   seat.t += 1;
   seat.x += (seat.to.x - seat.x) * 0.25; seat.y += (seat.to.y - seat.y) * 0.25;
@@ -771,14 +851,42 @@ function placeCard() {
 
 // ---------- every frame
 const UP = V3(0, 0, 1), simQ = new THREE.Quaternion();
+// Limbs that came off follow their own bodies. Limbs coming back glide into place.
+const mA = new THREE.Matrix4(), mB = new THREE.Matrix4(), one = V3(1, 1, 1), at0 = V3(), qt0 = new THREE.Quaternion(), sc0 = V3();
+function limbsApart(dt) {
+  let any = false;
+  for (const j of robot.joints.values()) {
+    const link = j.body.name, free = mode === 'alive' && life?.harm.loose.has(link), back = snap.get(link);
+    if (!free && !back) { if (!j.mount.matrixAutoUpdate) { j.mount.matrixAutoUpdate = true; j.mount.updateMatrix(); any = true; } continue; }
+    any = true;
+    j.mount.parent.updateWorldMatrix(true, false);
+    if (free) {
+      const { p, q } = life.pose(link);
+      j.body.quaternion.identity();
+      mA.compose(at0.set(p[0], p[1], p[2]), qt0.set(q[1], q[2], q[3], q[0]), one).premultiply(robot.root.matrixWorld);
+    } else {
+      back.w = Math.max(0, back.w - dt / 0.55);
+      if (!back.w) snap.delete(link);
+      const k = back.w * back.w * (3 - 2 * back.w);
+      j.mount.updateMatrix();
+      mA.multiplyMatrices(mB.copy(robot.root.matrixWorld).invert().multiply(j.mount.parent.matrixWorld), j.mount.matrix).decompose(at0, qt0, sc0);
+      mA.compose(at0.lerp(back.p, k), qt0.slerp(back.q, k), one).premultiply(robot.root.matrixWorld);
+    }
+    j.mount.matrixAutoUpdate = false;
+    j.mount.matrix.copy(mB.copy(j.mount.parent.matrixWorld).invert().multiply(mA));
+    j.mount.updateMatrixWorld(true);
+  }
+  if (any) robot.root.updateMatrixWorld(true);
+}
 function place(dt) {
   const p = robot.pelvis;
   if (blend.w < 1) blend.w = calm.matches ? 1 : Math.min(1, blend.w + dt / 0.7);
   const b = blend.w * blend.w * (3 - 2 * blend.w);
   if (mode === 'alive') {
+    operate(dt);
     life.step(dt);
     const q = life.data.qpos;
-    life.names.forEach((n, i) => robot.set(robot.joints.get(n), lerp(blend.angles.get(n) ?? 0, q[7 + i], b)));
+    life.names.forEach((n, i) => robot.set(robot.joints.get(n), lerp(blend.angles.get(n) ?? 0, life.angle(i) ?? 0, b)));
     simQ.set(q[4], q[5], q[6], q[3]);
     robot.gaps(0);
     p.position.set(q[0], q[1], q[2]).lerp(blend.p, 1 - b);
@@ -807,6 +915,7 @@ function place(dt) {
     robot.ground();
   }
   robot.root.updateMatrixWorld(true);
+  limbsApart(dt);
   fly(dt);
   for (const k of motors.list) k.o = damp(k.o ?? 0, k.open ?? 0, 4, dt);
   motors.update(stageOf.out, stageOf.spread);
@@ -836,7 +945,7 @@ function tick(dt, draw = true) {
   marks.material.uniforms.uAt.value.set(base.x, -base.y);
   marks.material.uniforms.uShow.value = damp(marks.material.uniforms.uShow.value, mode === 'alive' ? 1 : 0, 4, dt);
   marks.visible = marks.material.uniforms.uShow.value > 0.01;
-  const hung = mode === 'alive' && life.state.mode === 'lift' ? Math.min(1, life.state.lift * 3, (3.7 - life.state.lift) * 3) : 0;
+  const hung = mode === 'alive' && life.state.mode === 'hang' ? 1 : mode === 'alive' && life.state.mode === 'lift' ? Math.min(1, life.state.lift * 3, (3.7 - life.state.lift) * 3) : 0;
   for (const { m, at } of ropes) { m.visible = hung > 0.01; if (m.visible) { m.material.opacity = hung; robotBody('torso_link').localToWorld(m.position.copy(at)); } }
 
   if (hoverAt && !press) {
@@ -911,7 +1020,7 @@ if (query.has('still')) {
   // Frame by frame, for recording: g1.step(seconds, draw)
   sweep?.update(9, false);
   tick(1e-3);
-  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, get life() { return life; } };
+  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), part2: (n) => remove(robot.meshes.filter((m) => m.name === n)), sever, open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, get life() { return life; } };
 } else {
   let last = performance.now();
   const watched = !query.has('tier');

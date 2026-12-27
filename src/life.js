@@ -1,4 +1,5 @@
 import { COMMANDS as BOOK } from './commands.js';
+import { cut, below } from './surgery.js';
 
 // The robot lives in MuJoCo. Two controllers share its 29 motors:
 //   steady  holds a pose with both feet planted and keeps the centre of mass over them
@@ -36,22 +37,35 @@ function readBrain(floats) {
 }
 
 export function makeLife(mj, xml, floats, order) {
-  const model = mj.MjModel.from_xml_string(xml);
-  const data = new mj.MjData(model);
-  const think = readBrain(floats);
+  let model = mj.MjModel.from_xml_string(xml), data = new mj.MjData(model);
+  const think = readBrain(floats), tree = below(xml);
   const id = (type, name) => mj.mj_name2id(model, mj.mjtObj[type].value, name);
   const names = Array(29);
   for (const n of order) names[id('mjOBJ_JOINT', `${n}_joint`) - 1] = n;
   const I = Object.fromEntries(names.map((n, i) => [n, i]));
-  const sensor = (n) => model.sensor_adr[id('mjOBJ_SENSOR', n)];
-  const LV = sensor('local_linvel_pelvis'), GY = sensor('gyro_pelvis'), IMU = id('mjOBJ_SITE', 'imu_in_pelvis');
-  const LF = id('mjOBJ_SITE', 'left_foot'), RF = id('mjOBJ_SITE', 'right_foot'), TORSO = id('mjOBJ_BODY', 'torso_link');
-  const FOOT = [id('mjOBJ_BODY', 'left_ankle_roll_link'), id('mjOBJ_BODY', 'right_ankle_roll_link')];
-  const bodies = Object.fromEntries(['pelvis', 'torso_link', ...names.filter((n) => !/^waist/.test(n)).map((n) => `${n}_link`)].map((n) => [n, id('mjOBJ_BODY', n)]));
-  const gains = (set) => names.forEach((n, i) => { const [p, d] = set ? set[kind(n)] : [0, 0]; model.actuator_gainprm[i * 10] = p; model.actuator_biasprm[i * 10 + 1] = -p; model.actuator_biasprm[i * 10 + 2] = -d; });
+  const links = ['pelvis', 'torso_link', 'waist_yaw_link', 'waist_roll_link', ...names.filter((n) => !/^waist/.test(n)).map((n) => `${n}_link`)];
+  // What is broken: links taken out, links cut free, joints without a motor, no battery.
+  const harm = { gone: new Set(), loose: new Set(), limp: new Set(), dark: false };
+  let LV, GY, IMU, LF, RF, TORSO, FOOT, bodies = {}, Q, V, U, BALLS, ballQ, ballV, root;
+  const wire = () => { // numbers move around when the body is cut, names do not
+    const sensor = (n) => model.sensor_adr[id('mjOBJ_SENSOR', n)], jq = (n) => { const j = id('mjOBJ_JOINT', n); return j < 0 ? [-1, -1] : [model.jnt_qposadr[j], model.jnt_dofadr[j]]; };
+    LV = sensor('local_linvel_pelvis'); GY = sensor('gyro_pelvis'); IMU = id('mjOBJ_SITE', 'imu_in_pelvis');
+    LF = id('mjOBJ_SITE', 'left_foot'); RF = id('mjOBJ_SITE', 'right_foot');
+    for (const l of links) bodies[l] = id('mjOBJ_BODY', l);
+    TORSO = bodies.torso_link; root = bodies.pelvis; FOOT = [bodies.left_ankle_roll_link, bodies.right_ankle_roll_link];
+    const j = names.map((n) => jq(`${n}_joint`)); Q = j.map((x) => x[0]); V = j.map((x) => x[1]);
+    U = names.map((n) => id('mjOBJ_ACTUATOR', `${n}_joint`));
+    BALLS = [0, 1, 2].map((i) => id('mjOBJ_BODY', `ball${i}`));
+    ballQ = [0, 1, 2].map((i) => jq(`ball${i}_free`)[0]); ballV = [0, 1, 2].map((i) => jq(`ball${i}_free`)[1]);
+  };
+  wire();
+  const angles = () => Q.map((a, i) => (a < 0 ? rest?.[i] ?? 0 : data.qpos[a]));
+  const drive = (ctrl) => ctrl.forEach((v, i) => { if (U[i] >= 0) data.ctrl[U[i]] = v; });
+  const gains = (set) => names.forEach((n, i) => { const u = U[i]; if (u < 0) return; const [p, d] = set && !harm.limp.has(n) ? set[kind(n)] : [0, 0]; model.actuator_gainprm[u * 10] = p; model.actuator_biasprm[u * 10 + 1] = -p; model.actuator_biasprm[u * 10 + 2] = -d; });
+  let rest;
 
   mj.mj_resetDataKeyframe(model, data, 1);
-  const rest = Array.from(data.qpos.slice(7, 36));
+  rest = angles();
   const s = { mode: 'steady', command: 'stand', since: 0, clock: 0, calm: 0, down: 0, lift: 0, home: [0, 0, 0], from: rest.slice(), last: Array(29).fill(0), phase: [0, PI], ex: 0, ey: 0, sx: 0, sy: 0, vx: 0, vy: 0, split: 0, fresh: 3, pull: null, go: [0, 0, 0], ticks: 0 };
 
   const heading = () => { const q = data.qpos; return atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] ** 2 + q[6] ** 2)); };
@@ -60,16 +74,17 @@ export function makeLife(mj, xml, floats, order) {
   const enter = (mode) => {
     s.split = mode === 'steady' && s.mode === 'walker' ? split() : 0; // feet stay where they landed
     s.mode = mode; s.stopping = false; s.since = 0; s.calm = 0;
-    s.from = Array.from(data.qpos.slice(7, 36)); s.sx = s.sy = s.vx = s.vy = 0; s.fresh = 3;
+    s.from = angles(); s.sx = s.sy = s.vx = s.vy = 0; s.fresh = 3;
     if (mode === 'walker') { s.last.fill(0); s.go = [0, 0, 0]; s.phase = data.xpos[FOOT[0] * 3 + 2] > data.xpos[FOOT[1] * 3 + 2] ? [0, PI] : [PI, 0]; s.phase = s.phase.map((p) => (p === PI ? -PI : p)); }
-    gains(mode === 'steady' || mode === 'lift' ? STEADY : mode === 'walker' ? WALKER : null);
+    gains(mode === 'steady' || mode === 'lift' || mode === 'hang' ? STEADY : mode === 'walker' ? WALKER : null);
   };
 
   const steady = (dt) => {
     const pose = COMMANDS[WALKS[s.command] ? 'stand' : s.command].run(max(0, s.since - 0.8)), b = smooth(s.since / 0.8);
     const ctrl = s.from.map((v, i) => v + ((pose[names[i]] ?? 0) * RAD - v) * b);
+    if (s.mode === 'hang') { drive(ctrl); return; }
     const c = data.subtree_com, S = data.site_xpos, a = heading();
-    const rx = c[3] - (S[LF * 3] + S[RF * 3]) / 2, ry = c[4] - (S[LF * 3 + 1] + S[RF * 3 + 1]) / 2;
+    const rx = c[root * 3] - (S[LF * 3] + S[RF * 3]) / 2, ry = c[root * 3 + 1] - (S[LF * 3 + 1] + S[RF * 3 + 1]) / 2;
     const ex = rx * cos(a) + ry * sin(a) - 0.035, ey = -rx * sin(a) + ry * cos(a);
     const vx = s.fresh ? 0 : (ex - s.ex) / dt, vy = s.fresh ? 0 : (ey - s.ey) / dt;
     if (s.fresh) s.fresh -= 1;
@@ -85,7 +100,7 @@ export function makeLife(mj, xml, floats, order) {
       ctrl[I[`${side}_ankle_roll`]] -= uy;
       ctrl[I[`${side}_hip_roll`]] += 0.6 * uy;
     }
-    data.ctrl.set(ctrl);
+    drive(ctrl);
     // Leaning too far to save it with the ankles: take a step.
     s.vx += (vx - s.vx) * 0.25; s.vy += (vy - s.vy) * 0.25;
     const reach = s.pull ? 0.085 : 0.1;
@@ -104,24 +119,25 @@ export function makeLife(mj, xml, floats, order) {
     s.go = s.go.map((v, i) => v + clamp(go[i] - v, -2 * dt, 2 * dt));
     const m = data.site_xmat, o = IMU * 9, d = data.sensordata, q = data.qpos, w = data.qvel;
     const obs = [d[LV], d[LV + 1], d[LV + 2], d[GY], d[GY + 1], d[GY + 2], -m[o + 6], -m[o + 7], -m[o + 8], ...s.go];
-    for (let i = 0; i < 29; i++) obs.push(q[7 + i] - rest[i]);
-    for (let i = 0; i < 29; i++) obs.push(w[6 + i]);
+    for (let i = 0; i < 29; i++) obs.push(Q[i] < 0 ? 0 : q[Q[i]] - rest[i]);
+    for (let i = 0; i < 29; i++) obs.push(V[i] < 0 ? 0 : w[V[i]]);
     obs.push(...s.last, cos(s.phase[0]), cos(s.phase[1]), sin(s.phase[0]), sin(s.phase[1]));
     s.last = think(obs);
-    data.ctrl.set(s.last.map((v, i) => v * 0.5 + rest[i]));
+    drive(s.last.map((v, i) => v * 0.5 + rest[i]));
     s.phase = s.phase.map((p) => { p += 2 * PI * 1.5 * dt; return p > PI ? p - 2 * PI : p; });
     // Once it is quiet and both feet are down side by side, stand still again.
     const x = data.xpos, stagger = abs(split()), level = abs(x[FOOT[0] * 3 + 2] - x[FOOT[1] * 3 + 2]);
     const still = hypot(d[LV], d[LV + 1]) < 0.28 && upright() > 0.97;
     s.calm = !want && still ? s.calm + dt : 0;
-    if (s.calm > 0.3 && stagger < 0.11 && level < 0.01 && s.since > 1 && !s.pull) enter('steady');
+    if (!crippled() && s.calm > 0.3 && stagger < 0.11 && level < 0.01 && s.since > 1 && !s.pull) enter('steady');
   };
 
   // The robot hangs from its two shoulder loops while it is set back on its feet.
   const hoist = (dt) => {
     s.lift += dt;
-    const top = 0.9, z = s.lift < 1.8 ? s.home[2] + (top - s.home[2]) * smooth(s.lift / 1.8) : top - (top - 0.772) * smooth((s.lift - 2.1) / 1.1);
-    const t = TORSO, X = data.xpos, V = data.cvel, F = data.xfrc_applied, R = data.xmat, slack = 1 - smooth((s.lift - 3.2) / 0.5);
+    const hung = crippled();
+    const top = 0.9, z = hung ? s.home[2] + (0.98 - s.home[2]) * smooth(s.lift / 1.8) : s.lift < 1.8 ? s.home[2] + (top - s.home[2]) * smooth(s.lift / 1.8) : top - (top - 0.772) * smooth((s.lift - 2.1) / 1.1);
+    const t = TORSO, X = data.xpos, V = data.cvel, F = data.xfrc_applied, R = data.xmat, slack = hung ? 1 : 1 - smooth((s.lift - 3.2) / 0.5);
     steady(dt);
     const p = [s.home[0], s.home[1], z + 0.044];
     const g = 33.4 * 9.81;
@@ -130,6 +146,7 @@ export function makeLife(mj, xml, floats, order) {
     const h = s.home[3], ux = [R[t * 9 + 2], R[t * 9 + 5], R[t * 9 + 8]], fx = [R[t * 9], R[t * 9 + 3], R[t * 9 + 6]];
     const T = [ux[1], -ux[0], 0], yaw = fx[0] * sin(h) - fx[1] * cos(h);
     for (let k = 0; k < 3; k++) F[t * 6 + 3 + k] = slack * ((k === 2 ? 40 * yaw : 160 * T[k]) - 14 * V[t * 6 + k]);
+    if (hung) { if (s.mode === 'lift' && s.lift > 2.2) { s.mode = 'hang'; s.since = 0; s.from = angles(); } return; }
     if (s.lift > 3.8) { s.command = 'stand'; enter('steady'); s.since = 0.79; }
   };
 
@@ -144,15 +161,19 @@ export function makeLife(mj, xml, floats, order) {
         s.since += h; s.clock += h;
         if (s.mode === 'steady') steady(h);
         else if (s.mode === 'walker') walker(h);
-        else if (s.mode === 'lift') hoist(h);
-        else { s.down += h; if (s.mode === 'fallen' && s.down > 2.2 && !s.pull) raise(); }
+        else if (s.mode === 'lift' || s.mode === 'hang') hoist(h);
+        else { s.down += h; if (s.mode === 'fallen' && s.down > 2.6 && !s.pull && !harm.dark) raise(); }
         if (s.mode === 'walker' && (data.qpos[2] < 0.5 || upright() < 0.45)) { enter('fallen'); s.down = 0; }
         if (s.pull) pullNow();
       }
       mj.mj_step(model, data);
     }
   };
-  const raise = () => { const t = TORSO * 3; s.home = [data.xpos[t], data.xpos[t + 1], max(0.15, data.xpos[t + 2]), heading()]; s.lift = 0; s.command = 'stand'; enter('lift'); };
+  const LEG = /hip|knee|ankle/;
+  const crippled = () => [...harm.gone, ...harm.loose, ...harm.limp].some((n) => LEG.test(n) || n === 'pelvis');
+  const raise = () => {
+    if (harm.dark) return;
+    const t = TORSO * 3; s.home = [data.xpos[t], data.xpos[t + 1], max(0.15, data.xpos[t + 2]), heading()]; s.lift = 0; s.command = 'stand'; enter('lift'); };
   const pullNow = () => { // a hand on the limb: a spring of at most 170 N
     const { body, local, to } = s.pull, R = data.xmat, X = data.xpos, F = data.xfrc_applied, V = data.cvel, r = [0, 0, 0];
     for (let k = 0; k < 3; k++) r[k] = R[body * 9 + k * 3] * local[0] + R[body * 9 + k * 3 + 1] * local[1] + R[body * 9 + k * 3 + 2] * local[2];
@@ -163,21 +184,44 @@ export function makeLife(mj, xml, floats, order) {
     for (let k = 0; k < 3; k++) { F[body * 6 + k] += f[k]; F[body * 6 + 3 + k] += T[k]; }
   };
 
-  const BALLS = [0, 1, 2].map((i) => id('mjOBJ_BODY', `ball${i}`));
   let nextBall = 0;
-  const toss = (from, v) => { const i = nextBall++ % 3, q = 36 + i * 7, d = 35 + i * 6; data.qpos.set([...from, 1, 0, 0, 0], q); data.qvel.set([...v, 6, 3, 0], d); return i; };
-  const reset = () => { mj.mj_resetDataKeyframe(model, data, 1); s.command = 'stand'; s.pull = null; enter('steady'); mj.mj_forward(model, data); };
+  const toss = (from, v) => { const i = nextBall++ % 3, q = ballQ[i], d = ballV[i]; data.qpos.set([...from, 1, 0, 0, 0], q); data.qvel.set([...v, 6, 3, 0], d); return i; };
+  // Rebuild the body with today's damage and carry on from exactly where it was.
+  const operate = (next) => {
+    const was = { q: Array.from(data.qpos.slice(0, 7)), v: Array.from(data.qvel.slice(0, 6)), a: Q.map((k) => (k < 0 ? null : data.qpos[k])), w: V.map((k) => (k < 0 ? 0 : data.qvel[k])), balls: ballQ.map((k, i) => [Array.from(data.qpos.slice(k, k + 7)), Array.from(data.qvel.slice(ballV[i], ballV[i] + 6))]) };
+    const place = {}, speed = {};
+    for (const l of links) { const b = bodies[l]; place[l] = { pos: Array.from(data.xpos.slice(b * 3, b * 3 + 3)), quat: Array.from(data.xquat.slice(b * 4, b * 4 + 4)) }; speed[l] = Array.from(data.cvel.slice(b * 6 + 3, b * 6 + 6)); }
+    harm.gone = new Set(next.gone); harm.limp = new Set(next.limp); harm.dark = !!next.dark;
+    harm.loose = new Set([...next.loose, ...[...harm.gone].flatMap((l) => tree[l] ?? [])]);
+    data.delete(); model.delete();
+    model = mj.MjModel.from_xml_string(cut(xml, harm.gone, new Map([...harm.loose].map((l) => [l, place[l]]))));
+    data = new mj.MjData(model);
+    wire();
+    data.qpos.set(was.q, 0); data.qvel.set(was.v, 0);
+    Q.forEach((k, i) => { if (k >= 0) { data.qpos[k] = was.a[i] ?? rest[i]; data.qvel[V[i]] = was.w[i]; } });
+    ballQ.forEach((k, i) => { data.qpos.set(was.balls[i][0], k); data.qvel.set(was.balls[i][1], ballV[i]); });
+    for (const l of harm.loose) { const j = id('mjOBJ_JOINT', `${l}_free`), k = model.jnt_qposadr[j]; data.qpos.set([...place[l].pos, ...place[l].quat], k); data.qvel.set(speed[l], model.jnt_dofadr[j]); }
+    s.pull = null;
+    mj.mj_forward(model, data);
+    if (harm.dark) { if (s.mode !== 'off') { s.command = 'off'; enter('off'); s.down = 0; } } else if (s.mode === 'steady' && crippled()) enter('walker'); else gains(s.mode === 'steady' || s.mode === 'lift' || s.mode === 'hang' ? STEADY : s.mode === 'walker' ? WALKER : null);
+    if (!harm.dark && !crippled() && s.mode === 'hang') { s.mode = 'lift'; s.lift = 1.8; s.home[2] = data.xpos[TORSO * 3 + 2]; }
+    if (!harm.dark && s.mode === 'off' && s.command === 'off' && next.wake) { s.down = 1; raise(); }
+  };
+  const pristine = () => !harm.gone.size && !harm.loose.size;
+  const reset = () => { if (!pristine()) { harm.gone.clear(); harm.loose.clear(); data.delete(); model.delete(); model = mj.MjModel.from_xml_string(xml); data = new mj.MjData(model); wire(); } harm.limp.clear(); harm.dark = false; mj.mj_resetDataKeyframe(model, data, 1); s.command = 'stand'; s.pull = null; enter('steady'); mj.mj_forward(model, data); };
   reset();
   const place = (x, y, yaw) => { reset(); nextBall = 0; const q = data.qpos; q[0] = x; q[1] = y; q[3] = cos(yaw / 2); q[4] = q[5] = 0; q[6] = sin(yaw / 2); mj.mj_forward(model, data); };
   return {
-    state: s, data, names, bodies, toss, balls: BALLS, feet: () => [data.xpos[FOOT[0] * 3 + 2], data.xpos[FOOT[1] * 3 + 2]], step, reset, raise, place,
+    state: s, get data() { return data; }, names, get bodies() { return bodies; }, toss, get balls() { return BALLS; }, harm, operate, crippled,
+    angle: (i) => (Q[i] < 0 ? null : data.qpos[Q[i]]), force: (i) => (U[i] < 0 ? 0 : data.actuator_force[U[i]]), under: (l) => tree[l] ?? [],
+    pose: (l) => { const b = bodies[l]; return { p: data.xpos.slice(b * 3, b * 3 + 3), q: data.xquat.slice(b * 4, b * 4 + 4) }; }, feet: () => [data.xpos[FOOT[0] * 3 + 2], data.xpos[FOOT[1] * 3 + 2]], step, reset, raise, place,
     command(name) {
       if (name === 'off') { if (s.mode !== 'off') { s.command = 'off'; enter('off'); s.down = 0; } return; }
       if (s.mode === 'off' || s.mode === 'fallen') { if (s.down > 0.4) raise(); return; }
       if (s.mode === 'lift' || name === s.command) return;
       s.stopping = s.mode === 'walker' && !!WALKS[s.command] && !WALKS[name];
       s.command = name;
-      if (s.mode === 'steady') { s.from = Array.from(data.ctrl); s.since = 0; }
+      if (s.mode === 'steady' || s.mode === 'hang') { s.from = names.map((_, i) => (U[i] < 0 ? rest[i] : data.ctrl[U[i]])); s.since = 0; }
     },
     grab: (link, local, to) => { const body = bodies[link]; if (body) s.pull = { body, local, to }; },
     drag: (to) => { if (s.pull) s.pull.to = to; },

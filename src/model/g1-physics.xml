@@ -249,7 +249,7 @@
         </body>
       </body>
     </body>
-  <body name="ball0" pos="8 8 0.12"><freejoint/><geom name="ball0" type="sphere" size="0.11" mass="1.6"/></body><body name="ball1" pos="9 8 0.12"><freejoint/><geom name="ball1" type="sphere" size="0.11" mass="1.6"/></body><body name="ball2" pos="10 8 0.12"><freejoint/><geom name="ball2" type="sphere" size="0.11" mass="1.6"/></body></worldbody>
+  <body name="ball0" pos="8 8 0.12"><freejoint name="ball0_free"/><geom name="ball0" type="sphere" size="0.11" mass="1.6"/></body><body name="ball1" pos="9 8 0.12"><freejoint name="ball1_free"/><geom name="ball1" type="sphere" size="0.11" mass="1.6"/></body><body name="ball2" pos="10 8 0.12"><freejoint name="ball2_free"/><geom name="ball2" type="sphere" size="0.11" mass="1.6"/></body></worldbody>
   <contact>
     <pair name="left_foot_floor" geom1="left_foot" geom2="floor" condim="3" friction="0.6 0.6"/>
     <pair name="right_foot_floor" geom1="right_foot" geom2="floor" condim="3" friction="0.6 0.6"/>
