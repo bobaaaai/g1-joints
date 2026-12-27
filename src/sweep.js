@@ -27,18 +27,20 @@ export function makeSweep(joint, { color, r: radius, side, ref, ghosts: count, s
   const ghosts = Array.from({ length: count }, (_, i) => {
     const paint = ghostMaterial();
     const copy = (node) => {
-      const twin = node.isMesh ? new THREE.Mesh(node.geometry, depthOnly) : new THREE.Group();
-      twin.position.copy(node.position);
+      const twin = new THREE.Group();
+      twin.position.copy(node.userData.rest ?? node.position);
       twin.quaternion.copy(node.quaternion);
-      twin.scale.copy(node.scale);
-      if (node.isMesh) {
-        twin.renderOrder = 10 + i * 2;
-        const skin = new THREE.Mesh(node.geometry, paint);
+      for (const g of node.userData.ghosts ?? []) {
+        const mask = new THREE.Mesh(g.geometry, depthOnly), skin = new THREE.Mesh(g.geometry, paint);
+        mask.position.copy(g.position);
+        mask.quaternion.copy(g.quaternion);
+        mask.renderOrder = 10 + i * 2;
         skin.renderOrder = 11 + i * 2;
-        twin.add(skin);
+        mask.add(skin);
+        twin.add(mask);
       }
-      if (node.userData.joint && !node.isMesh && node !== joint.body) links.push([twin, node]);
-      for (const c of node.children) if (!c.userData.sweep) twin.add(copy(c));
+      if (node.userData.joint && node !== joint.body) links.push([twin, node]);
+      for (const c of node.children) if (!c.isMesh && !c.userData.sweep) twin.add(copy(c));
       return twin;
     };
     const limb = copy(joint.body);

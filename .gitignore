@@ -2,4 +2,9 @@ node_modules
 dist
 single
 check
+inspect.html
 tools/edit*.py
+tools/parts.mjs
+src/model/g1.bin
+tools/pack.mjs
+tools/single.mjs

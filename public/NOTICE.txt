@@ -1,0 +1,10 @@
+This site includes work from Google DeepMind under the Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+MuJoCo (@mujoco/mujoco 4.2.0), unmodified.
+https://github.com/google-deepmind/mujoco
+
+MuJoCo Playground: the G1 joystick policy (g1_policy.onnx) and the G1 model it was trained on.
+https://github.com/google-deepmind/mujoco_playground
+Changes: the policy weights are stored as a plain list of numbers; pictures were removed from the model,
+the foot shape is slightly larger, and collision shapes were added so the body can fall on the floor.

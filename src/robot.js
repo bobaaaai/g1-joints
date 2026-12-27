@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import text from './model/g1.xml?raw';
-import packed from './model/g1.bin?url';
+import packed from './model/parts.bin?url';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { partInfo, GAPS } from './parts.js';
 
 const nums = (s) => s.trim().split(/\s+/).map(Number);
 
@@ -12,7 +14,7 @@ async function unpack(onProgress) {
   } else {
     const res = await fetch(packed);
     if (!res.ok) throw new Error(`model ${res.status}`);
-    const total = Number(res.headers.get('content-length')) || 1433358;
+    const total = Number(res.headers.get('content-length')) || 2218707;
     const parts = [];
     let got = 0;
     for (const reader = res.body.getReader(); ;) {
@@ -29,29 +31,32 @@ async function unpack(onProgress) {
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
-function readGeometries(buffer) {
+// link name -> its separate solids
+function readSolids(buffer) {
   const size = new Uint32Array(buffer, 0, 1)[0];
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
   const base = 4 + Math.ceil(size / 4) * 4;
   const out = new Map();
-  for (const [name, m] of Object.entries(head)) {
+  for (const m of head) {
     const q = new Uint16Array(buffer, base + m.p, m.count * 3);
     const pos = new Float32Array(q.length);
     for (let i = 0; i < q.length; i++) pos[i] = m.lo[i % 3] + (q[i] / 65535) * (m.hi[i % 3] - m.lo[i % 3]);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const n = new THREE.InterleavedBuffer(new Int8Array(buffer, base + m.n, m.count * 4), 4);
-    g.setAttribute('normal', new THREE.InterleavedBufferAttribute(n, 3, 0, true));
+    const raw = new Int16Array(buffer, base + m.n16, m.count * 4), nor = new Float32Array(m.count * 3);
+    for (let i = 0; i < m.count; i++) for (let k = 0; k < 3; k++) nor[i * 3 + k] = raw[i * 4 + k] / 32767;
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setIndex(new THREE.BufferAttribute(new (m.wide ? Uint32Array : Uint16Array)(buffer, base + m.i, m.tris), 1));
     g.computeBoundingSphere();
-    out.set(name, g);
+    if (!out.has(m.link)) out.set(m.link, []);
+    out.get(m.link).push({ geometry: g, n: m.n, size: m.hi.map((h, k) => Math.round((h - m.lo[k]) * 1000)) });
   }
   return out;
 }
 
 // Bodies, joints, limits, torques and masses are read from the MuJoCo file as is.
 export async function loadRobot(materials, onProgress = () => {}) {
-  const geometries = readGeometries(await unpack(onProgress));
+  const solids = readSolids(await unpack(onProgress));
   const xml = new DOMParser().parseFromString(text, 'text/xml');
 
   const torque = new Map();
@@ -61,6 +66,7 @@ export async function loadRobot(materials, onProgress = () => {}) {
 
   const joints = new Map();
   const meshes = [];
+  const mounts = [];
   const place = (node, el) => {
     if (el.hasAttribute('pos')) node.position.fromArray(nums(el.getAttribute('pos')));
     if (el.hasAttribute('quat')) {
@@ -84,18 +90,27 @@ export async function loadRobot(materials, onProgress = () => {}) {
         self = { id, min, max, axis: new THREE.Vector3(...nums(c.getAttribute('axis'))), torque: torque.get(`${id}_joint`), body, mount, angle: 0, mass: 0 };
         body.userData.joint = id;
         joints.set(id, self);
+        const g = GAPS[id.replace(/^(left|right)_/, '')];
+        mounts.push({ mount, home: mount.position.clone(), gap: new THREE.Vector3(g[0], g[1] * (id.startsWith('right') ? -1 : 1), g[2]) });
       }
     }
     for (const c of el.children) {
       if (c.tagName === 'geom' && c.getAttribute('class') === 'visual') {
         const name = c.getAttribute('mesh');
-        const mesh = new THREE.Mesh(geometries.get(name), materials(name, c.getAttribute('material')).clone());
-        mesh.name = name;
-        place(mesh, c);
-        mesh.castShadow = mesh.receiveShadow = true;
-        mesh.userData.joint = self?.id ?? null;
-        meshes.push(mesh);
-        body.add(mesh);
+        const list = solids.get(name);
+        for (const { geometry, n, size } of list) {
+          const info = partInfo(name, n);
+          const mesh = new THREE.Mesh(geometry, materials(name, c.getAttribute('material'), info.finish).clone());
+          mesh.name = n ? `${name}.${n}` : name;
+          place(mesh, c);
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.userData = { joint: self?.id ?? null, link: body.name, part: { ...info, size }, home: mesh.position.clone(), move: new THREE.Vector3(...info.move) };
+          meshes.push(mesh);
+          body.add(mesh);
+        }
+        const ghost = { geometry: list.length > 1 ? mergeGeometries(list.map((x) => x.geometry)) : list[0].geometry, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+        place(ghost, c);
+        (body.userData.ghosts ??= []).push(ghost);
       }
       if (c.tagName === 'body') {
         const child = build(c, self);
@@ -121,7 +136,7 @@ export async function loadRobot(materials, onProgress = () => {}) {
   // The outermost points of each sole are enough to stand the robot on the floor.
   const soles = ['left', 'right'].map((side) => {
     const { body } = joints.get(`${side}_ankle_roll`);
-    const p = geometries.get(`${side}_ankle_roll_link`).attributes.position;
+    const p = body.userData.ghosts[0].geometry.attributes.position;
     const best = Array.from({ length: 60 }, () => ({ d: -Infinity, v: new THREE.Vector3() }));
     const v = new THREE.Vector3();
     const dirs = best.map((_, i) => {
@@ -135,13 +150,23 @@ export async function loadRobot(materials, onProgress = () => {}) {
     return { body, points: best.map((b) => b.v) };
   });
   const probe = new THREE.Vector3();
-  const ground = () => {
-    root.position.y = 0;
+  const lowest = () => {
     root.updateMatrixWorld(true);
     let low = Infinity;
     for (const { body, points } of soles) for (const p of points) low = Math.min(low, probe.copy(p).applyMatrix4(body.matrixWorld).y);
-    root.position.y = -low;
-    root.updateMatrixWorld(true);
+    return low;
   };
-  return { root, joints, meshes, set, ground, mass: pelvis.mass };
+  // Stand on the floor: the pelvis goes as high as the lowest sole needs.
+  const ground = () => { pelvis.mount.position.z -= lowest(); root.updateMatrixWorld(true); };
+
+  // First the covers come off, then the links move apart. Motors follow in motors.js.
+  const span = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const gaps = (k) => { for (const m of mounts) m.mount.position.copy(m.home).addScaledVector(m.gap, k); };
+  const explode = (x) => {
+    const covers = span(x, 0, 0.55);
+    for (const m of meshes) if (m.userData.home) m.position.copy(m.userData.home).addScaledVector(m.userData.move, covers);
+    gaps(1.3 * span(x, 0.12, 0.75));
+    return { out: span(x, 0.28, 0.85), spread: span(x, 0.5, 1) };
+  };
+  return { root, pelvis: pelvis.mount, joints, meshes, set, ground, lowest, gaps, explode, mass: pelvis.mass };
 }
