@@ -74,7 +74,7 @@ function count() {
   const shelf = new Map(); // by overall size first, so a big file does not compare everything with everything
   for (const p of parts) {
     const k = Math.round(p.key[3] * 20), near = [k - 1, k, k + 1].flatMap((i) => shelf.get(i) ?? []);
-    let g = near.find((o) => o.key.every((v, i) => Math.abs(v - p.key[i]) < 0.02));
+    let g = near.find((o) => o.key.every((v, i) => Math.abs(v - p.key[i]) < (i < 3 ? 0.08 : 0.012))) // a turned copy gets a slightly different box, but the same surface;
     if (!g) { groups.push(g = { items: [], size: p.size, key: p.key, names: new Map() }); if (!shelf.has(k)) shelf.set(k, []); shelf.get(k).push(g); }
     g.items.push(p); g.names.set(p.name, (g.names.get(p.name) ?? 0) + 1); p.group = g;
   }
@@ -428,7 +428,7 @@ function frame(dt, draw = true) {
   if (dirty > 0 && draw) { dirty--; stage.render(); }
 }
 const tick = (t) => { const dt = Math.min(0.05, (t - last) / 1000); last = t; if (!query.has('still')) { if (moving) stage.watch(dt); frame(dt); } requestAnimationFrame(tick); };
-if (query.has('still') || query.has('film')) window.g1 = { go, choose, open, build, table, frame, lens, aim, takeOff, find: (n) => parts.find((p) => p.name.includes(n)), get parts() { return parts; }, get groups() { return groups; }, list: () => $('#parts').click() };
+if (query.has('still') || query.has('film')) window.g1 = { stage, light, flat: () => new THREE.Plane(V3(0, -1, 0), 0), go, choose, open, build, table, frame, lens, aim, takeOff, find: (n) => parts.find((p) => p.name.includes(n)), get parts() { return parts; }, get groups() { return groups; }, list: () => $('#parts').click() };
 try {
   build(await sample(), 'SO-101 robot arm');
   list();
