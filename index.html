@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>29 Robot Joints</title>
+<meta name="description" content="A Unitree G1 you can take by the limbs. Click any of its 29 joints and see how far it turns.">
+<link rel="canonical" href="https://bobaaaai.github.io/g1-joints/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bobaaaai.github.io/g1-joints/">
+<meta property="og:title" content="This robot has 29 joints. Click one.">
+<meta property="og:description" content="Click any joint of a Unitree G1, watch it run between its two stops, then pull it yourself.">
+<meta property="og:image" content="https://bobaaaai.github.io/g1-joints/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8fb9ee">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%238fb9ee'/%3E%3Cpath d='M6 12a10 10 0 0 0 20 0' fill='none' stroke='%23ff4b1f' stroke-width='4'/%3E%3C/svg%3E">
+  <script type="module" crossorigin src="./assets/index-boSKNov1.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BJbWjQrq.css">
+</head>
+<body>
+<main>
+  <h1>This robot has 29&nbsp;joints. <span class="mouse">Click</span><span class="touch">Tap</span>&nbsp;one, then&nbsp;pull&nbsp;it.</h1>
+  <p class="figure" aria-hidden="true"><span id="span">170</span><i>°</i></p>
+  <canvas id="stage" role="img" aria-label="3D model of the Unitree G1 humanoid robot. Use the joint buttons below to explore it."></canvas>
+  <div class="marks" aria-hidden="true"><b id="stop-min"></b><b id="stop-max"></b><b id="now"></b></div>
+  <section class="card">
+    <div aria-live="polite">
+      <h2 id="name">Left knee</h2>
+      <p id="does">Bends and straightens the leg</p>
+    </div>
+    <div class="turn"><span id="from">−5°</span><input id="angle" type="range" min="-5" max="165" value="74"><span id="to">165°</span></div>
+    <dl>
+      <div><dt>Torque limit</dt><dd id="torque">139 N·m</dd></div>
+      <div><dt>Weight it moves</dt><dd id="moves">2.6 kg</dd></div>
+    </dl>
+  </section>
+  <nav aria-label="All 29 joints"><ol id="rail"></ol></nav>
+  <details class="about">
+    <summary>About</summary>
+    <div>
+      <p>Shape, joint limits, torque and weights come from Unitree’s open G1 model (29 joint version), published in Google DeepMind’s <a href="https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1">MuJoCo Menagerie</a>. The face plate and colours are ours.</p>
+      <p>Each joint is shown on its own. On the real robot, other parts can get in the way.</p>
+      <p>Made by <a href="https://x.com/bobaaa_ai">@bobaaa_ai</a> with Claude. Not affiliated with Unitree. Model © Unitree Robotics, <a href="https://github.com/google-deepmind/mujoco_menagerie/blob/main/unitree_g1/LICENSE">BSD 3-Clause</a>.</p>
+    </div>
+  </details>
+  <p id="tip" hidden></p>
+  <p class="failed">The 3D model did not load. It needs a browser with WebGL 2.</p>
+</main>
+</body>
+</html>
