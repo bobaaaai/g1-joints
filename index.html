@@ -16,37 +16,45 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#8fb9ee">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%238fb9ee'/%3E%3Cpath d='M6 12a10 10 0 0 0 20 0' fill='none' stroke='%23ff4b1f' stroke-width='4'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="./assets/index-D685ndny.js"></script>
+  <script type="module" crossorigin src="./assets/index-CwOJlKwk.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/preload-helper-Ct5FWWRu.js">
-  <link rel="stylesheet" crossorigin href="./assets/index-BXlpw7FM.css">
+  <link rel="stylesheet" crossorigin href="./assets/index-CoWOs6rF.css">
 </head>
 <body>
 <main>
   <h1>Take this robot apart. Then&nbsp;make it&nbsp;walk.</h1>
-  <p class="figure" aria-hidden="true"><span id="span">170</span><i>°</i></p>
   <canvas id="stage" role="img" aria-label="3D model of the Unitree G1 humanoid robot. Use the joint buttons below to explore it."></canvas>
   <svg id="wires" aria-hidden="true"></svg>
   <div class="labels" aria-hidden="true"></div>
   <div class="marks" aria-hidden="true"><b id="stop-min"></b><b id="stop-max"></b><b id="now"></b></div>
-  <section class="card">
+  <details class="guide" id="guide" open>
+    <summary>How it works</summary>
+    <ol id="notes"></ol>
+  </details>
+  <section class="card" id="card">
     <div aria-live="polite">
-      <h2 id="name">Left knee</h2>
-      <p id="does">Bends and straightens the leg</p>
+      <h2><span id="name">Unitree G1</span> <span id="span"></span></h2>
+      <p id="does">Click any part of the robot.</p>
     </div>
     <div class="turn"><span id="from">−5°</span><input id="angle" type="range" min="-5" max="165" value="74"><span id="to">165°</span></div>
     <dl id="facts"></dl>
+    <div id="actions"></div>
   </section>
   <section class="bar" aria-label="Controls">
+    <p id="tray" hidden></p>
+    <p id="reply" aria-live="polite" hidden></p>
+    <div id="moves" hidden></div>
+    <form id="talk"><input id="say" type="text" autocomplete="off" enterkeyhint="send" maxlength="200" aria-label="Tell the robot what to do" placeholder="Tell it what to do: walk 3 steps, then wave"><button type="submit">Do it</button></form>
     <div id="commands" role="group" aria-label="Commands"></div>
-    <div class="apart"><button id="take" type="button">Take apart</button><input id="apart" type="range" min="0" max="100" value="0" aria-label="How far it is taken apart"></div>
   </section>
   <nav aria-label="All 29 joints"><ol id="rail"></ol></nav>
+  <div class="corner"><a href="https://x.com/bobaaa_ai" target="_blank" rel="noopener">@bobaaa_ai</a><button id="music" type="button" aria-pressed="false">Music off</button></div>
   <details class="about">
     <summary>About</summary>
     <div>
       <p id="count"></p>
       <p>Outer parts, joint limits, torque and weights come from Unitree’s open G1 model (29 joint version) in Google DeepMind’s <a href="https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1">MuJoCo Menagerie</a>. Motor types and gear ratios are from <a href="https://github.com/unitreerobotics/unitree_ros/blob/master/robots/g1_description/motor_info.md">Unitree’s motor table</a>. The insides of the motors, the face plate and the colours are our drawing.</p>
-      <p>It moves in real physics: the <a href="https://github.com/google-deepmind/mujoco">MuJoCo</a> engine runs in your browser. Walking uses the controller DeepMind trained in <a href="https://github.com/google-deepmind/mujoco_playground">MuJoCo Playground</a>. Taking it apart does not change its weight or balance.</p>
+      <p>It moves in real physics: the <a href="https://github.com/google-deepmind/mujoco">MuJoCo</a> engine runs in your browser. Walking uses the controller DeepMind trained in <a href="https://github.com/google-deepmind/mujoco_playground">MuJoCo Playground</a>. Taking parts off does not change its weight or balance. Your sentences are read by simple rules inside the page, nothing is sent anywhere. The music is played by the page itself.</p>
       <p>Made by <a href="https://x.com/bobaaa_ai">@bobaaa_ai</a> with Claude. Not affiliated with Unitree or Google. Model © Unitree Robotics, <a href="https://github.com/google-deepmind/mujoco_menagerie/blob/main/unitree_g1/LICENSE">BSD 3-Clause</a>. <a href="https://github.com/bobaaaai/g1-joints">Source code</a>.</p>
     </div>
   </details>
