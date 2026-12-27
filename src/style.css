@@ -149,6 +149,8 @@ nav { position: absolute; z-index: 2; right: var(--pad); bottom: var(--pad); }
 .about p + p { margin-top: .75rem; }
 
 @media (max-aspect-ratio: 9/10) {
+  h1, .corner, .guide { transition: opacity .3s; }
+  [data-close=true] :is(h1, .corner) { opacity: 0; pointer-events: none; }
   #stage { mask-image: linear-gradient(#000 calc(100% - var(--panel, 20rem) - 2.2rem), transparent calc(100% - var(--panel, 20rem) + .6rem)); }
   h1 { font-size: clamp(1.375rem, 6vw, 2.25rem); }
   .card { left: var(--pad); right: var(--pad); width: auto; bottom: calc(6.7rem + var(--bar, 7rem)); }

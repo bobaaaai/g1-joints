@@ -103,6 +103,7 @@ const pose = new Map();
 const base = { x: 0, y: 0, yaw: 0 };
 const blend = { w: 1, angles: new Map(), p: V3(), q: new THREE.Quaternion() };
 const orbit = { az: 0, el: 0 };
+const lens = { zoom: 1, now: 1, look: V3(), at: V3(), keep: false }; // how close the visitor went, and to which spot
 const cam = { az: rad(64), el: rad(4), dist: 3.55, aim: V3(0.1, 0.64, 0), shift: 0.09 };
 
 // ---------- panel
@@ -159,6 +160,7 @@ function goHome({ instant = false } = {}) {
   view = HOME;
   for (const j of robot.joints.values()) { pose.set(j.id, rad(HOME.pose[j.id] ?? 0)); if (instant) robot.set(j, pose.get(j.id)); }
   orbit.az = orbit.el = 0;
+  unzoom();
   if (!instant) try { history.replaceState(null, '', location.pathname + location.search); } catch { /* framed */ }
   card();
 }
@@ -181,6 +183,7 @@ function select(id, { instant = false } = {}) {
   for (const j of robot.joints.values()) pose.set(j.id, rad(view.pose[j.id] ?? 0));
   goal = pose.get(id);
   orbit.az = orbit.el = 0;
+  unzoom();
   if (instant) for (const j of robot.joints.values()) robot.set(j, pose.get(j.id));
   // Ghosts must not cover the real limb.
   const limb = new Set();
@@ -284,7 +287,7 @@ function card() {
     facts([['From Unitree’s open model', `${REAL} parts`], ['Drawn by us', `${DRAWN} parts`]]);
     acts.append(button('Put it back together', whole, 'main'));
   } else if (mode === 'joint' && !joint) {
-    say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap' : 'Click'} any part to see what it does and take it off. ${coarse ? 'Tap' : 'Click'} a white dot to see how a joint turns.`);
+    say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap' : 'Click'} any part to see what it does and take it off. ${coarse ? 'Tap' : 'Click'} a white dot to see how a joint turns. ${coarse ? 'Pinch' : 'Scroll'} to look closer.`);
     facts([['Joints', '29'], ['Parts to take off', String(REAL)], ['Weight', `${robot.mass.toFixed(0)} kg`]]);
     acts.append(button('Take it all apart', () => setApart(1), 'main'));
   } else if (mode === 'joint') {
@@ -413,7 +416,7 @@ function tray() {
 }
 function openMotor(k) { closeMotors(); k.open = 1; chosen = { motor: k, layer: 3 }; sound.click(); card(); }
 function closeMotors() { for (const k of motors.list) k.open = 0; }
-function setApart(x) { if (x) { severed.clear(); for (const k of motors.list) k.pulled = false; restore([...removed]); closeMotors(); } apartTo = x; chosen = null; if (mode === 'joint' && joint) goHome(); sound.click(); card(); }
+function setApart(x) { if (x) { severed.clear(); for (const k of motors.list) k.pulled = false; restore([...removed]); closeMotors(); } apartTo = x; chosen = null; unzoom(); if (mode === 'joint' && joint) goHome(); sound.click(); card(); }
 function whole() { xray = false; severed.clear(); for (const k of motors.list) k.pulled = false; for (const m of robot.meshes) m.userData.offTo = 0; closeMotors(); setApart(0); restore([...removed]); }
 const byWords = (key) => {
   const has = (re) => re.test(key), side = has(/left|лев/) ? 'left' : has(/right|прав/) ? 'right' : null;
@@ -508,7 +511,7 @@ function guideMark() { for (const n of notes) { n.p.hidden = n.id !== note; n.b.
 function scene_(id) {
   if (note === id) { note = null; guideMark(); whole(); return; }
   quiz = null; whole(); queue = []; now = null; answer(null);
-  note = id; guideMark();
+  note = id; guideMark(); unzoom();
   const find = (n) => robot.meshes.find((m) => m.name === n);
   if (id === 'battery') { chosen = { mesh: find('torso_link.1') }; for (const n of [1, 2, 3, 6, 8]) find(`torso_link.${n}`).userData.offTo = 1; }
   if (id === 'motor') { if (mode === 'joint' && current !== 'left_knee') select('left_knee'); const k = motors.list.find((x) => x.joint.id === 'left_knee'); k.open = 1; chosen = { motor: k, layer: 4 }; }
@@ -563,6 +566,54 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sou
 // ---------- pointer
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), plane = new THREE.Plane(), spot = V3();
 let press = null, hoverAt = null;
+const MOST = 9;
+// Zoom so that the spot under the pointer stays under the pointer.
+function zoomAt(x, y, factor) {
+  const b = canvas.getBoundingClientRect(), was = lens.zoom, next = clamp(was * factor, 1, MOST);
+  if (next === was) return;
+  mouse.set(((x - b.left) / b.width) * 2 - 1, 1 - ((y - b.top) / b.height) * 2);
+  ray.setFromCamera(mouse, camera);
+  const middle = cam.aim.clone().add(lens.at);
+  if (ray.ray.intersectPlane(plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(V3()), middle), spot)) lens.look.add(spot.sub(middle).multiplyScalar((1 - was / next) * (lens.now / was)));
+  lens.zoom = next;
+  lens.look.clampLength(0, 1.6).multiplyScalar(next < 1.02 ? 0 : Math.min(1, (next - 1) * 4));
+  tip(null);
+}
+const unzoom = () => { lens.zoom = 1; lens.look.set(0, 0, 0); };
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const px = e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? 400 : 1);
+  zoomAt(e.clientX, e.clientY, Math.exp(-clamp(px, -160, 160) * (e.ctrlKey ? 0.012 : 0.0022)));
+}, { passive: false });
+canvas.addEventListener('dblclick', (e) => { if (!pick(e)) unzoom(); });
+addEventListener('keydown', (e) => {
+  if (/INPUT/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
+  if (e.key === '+' || e.key === '=') zoomAt(innerWidth * 0.59, innerHeight * 0.45, 1.3);
+  if (e.key === '-') zoomAt(innerWidth * 0.59, innerHeight * 0.45, 1 / 1.3);
+  if (e.key === '0') unzoom();
+});
+// Two fingers: spread to come closer, move together to slide the view.
+const fingers = new Map();
+let pinch = null;
+const hands = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  if (e.isPrimary) fingers.clear();
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size === 2) { life?.release(); press = null; delete root.dataset.drag; pinch = hands(); }
+}, true);
+canvas.addEventListener('pointermove', (e) => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!pinch || fingers.size !== 2) return;
+  const n = hands(), size = (2 * cam.dist * Math.tan(rad(12))) / lens.zoom / stage.size.h;
+  zoomAt(n.x, n.y, n.d / Math.max(1, pinch.d));
+  if (lens.zoom > 1.02) lens.look.addScaledVector(V3().setFromMatrixColumn(camera.matrixWorld, 0), (pinch.x - n.x) * size).addScaledVector(V3().setFromMatrixColumn(camera.matrixWorld, 1), (n.y - pinch.y) * size).clampLength(0, 1.6);
+  pinch = n;
+}, true);
+const lift = (e) => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; };
+canvas.addEventListener('pointerup', lift, true);
+canvas.addEventListener('pointercancel', lift, true);
 const aim = (e) => {
   const b = canvas.getBoundingClientRect();
   mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2);
@@ -589,7 +640,7 @@ const pick = (e) => {
 };
 const toSim = (v) => [v.x, -v.z, v.y];
 canvas.addEventListener('pointerdown', (e) => {
-  if (!e.isPrimary) return;
+  if (!e.isPrimary || fingers.size > 1) return;
   const p = pick(e);
   canvas.setPointerCapture(e.pointerId);
   press = { x: e.clientX, y: e.clientY, p, moved: false, from: { ...orbit }, start: goal, own: studying() && p?.own, grab: null };
@@ -597,6 +648,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (mode === 'alive' && p?.mesh) press.hold = p;
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (pinch) return;
   if (!press) { if (e.pointerType !== 'touch') hoverAt = e; return; }
   const dx = e.clientX - press.x, dy = e.clientY - press.y;
   if (!press.moved && Math.hypot(dx, dy) < 5) return;
@@ -629,7 +681,7 @@ const done = (click) => {
     const { p } = press;
     if (quiz && p?.mesh) { guess(p); press = null; delete root.dataset.drag; return; }
     if (!p) { $('#moves').hidden = true; if (chosen) { chosen = null; closeMotors(); card(); } else if (studying() && joint) goHome(); } else if (p.dot) select(p.id);
-    else if (p.mesh || p.motor) { const same = chosen && chosen.mesh === p.mesh && chosen.motor === p.motor && chosen.layer === p.layer; chosen = same ? null : p; if (chosen) orbit.az = orbit.el = 0; note = null; guideMark(); card(); }
+    else if (p.mesh || p.motor) { const same = chosen && chosen.mesh === p.mesh && chosen.motor === p.motor && chosen.layer === p.layer; chosen = same ? null : p; if (chosen) { orbit.az = orbit.el = 0; lens.keep = lens.zoom > 1.05; } else lens.look.set(0, 0, 0); note = null; guideMark(); card(); }
   }
   life?.release();
   press = null;
@@ -778,15 +830,18 @@ function frameCamera(dt) {
     want.y = lerp(want.y, 0.12, lying); el = lerp(el, rad(24), lying); dist = lerp(dist, 4.6, lying);
   }
   if (apart > 0.2 && !chosen) shift = 0.07;
+  if (lens.keep) { lens.keep = false; lens.look.set(0, 0, 0); lens.zoom = clamp((dist * fit * lens.now) / cam.dist, 1, MOST); }
+  lens.now = to(lens.now, lens.zoom, 11);
+  lens.at.set(to(lens.at.x, lens.look.x, 11), to(lens.at.y, lens.look.y, 11), to(lens.at.z, lens.look.z, 11));
   const quick = mode === 'alive' ? 6 : 4.2;
   cam.aim.set(to(cam.aim.x, want.x, quick), to(cam.aim.y, want.y), to(cam.aim.z, want.z, quick));
   cam.az = to(cam.az, az + orbit.az); cam.el = to(cam.el, el + orbit.el);
   cam.dist = to(cam.dist, dist * fit); cam.shift = to(cam.shift, tall ? 0 : shift);
-  camera.position.set(Math.cos(cam.az) * Math.cos(cam.el), Math.sin(cam.el), -Math.sin(cam.az) * Math.cos(cam.el)).multiplyScalar(cam.dist).add(cam.aim);
-  camera.position.y = Math.max(0.06, camera.position.y);
-  camera.lookAt(cam.aim);
+  camera.position.set(Math.cos(cam.az) * Math.cos(cam.el), Math.sin(cam.el), -Math.sin(cam.az) * Math.cos(cam.el)).multiplyScalar(cam.dist / lens.now).add(cam.aim).add(lens.at);
+  camera.position.y = Math.max(0.03, camera.position.y);
+  camera.lookAt(spot.copy(cam.aim).add(lens.at));
   camera.setViewOffset(w, h, -w * cam.shift, tall ? h * 0.14 : h * lerp(0.045, 0.075, Math.max(apart, mode === 'alive' ? 0.8 : 0)), w, h);
-  camera.near = 0.05;
+  camera.near = 0.02;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   // The key light stands beside the camera, on the side the robot faces.
@@ -954,15 +1009,15 @@ function tick(dt, draw = true) {
     const x = hoverAt.clientX, y = hoverAt.clientY - 22;
     canvas.style.cursor = !p ? '' : study ? (p.own ? 'grab' : 'pointer') : mode === 'alive' && p.mesh && apart < 0.12 ? 'grab' : 'pointer';
     if (!scrub) {
-      if (!p || (study && p.id === current)) tip(null);
-      else if (study) tip(p.id, null, x, y);
+      if (!p || (p.dot && p.id === current) || p.own) tip(null);
+      else if (p.dot) tip(p.id, null, x, y);
       else tip('part', null, x, y, p.mesh ? `<b>${p.mesh.userData.part.name}</b> ${p.mesh.userData.part.region}` : `<b>${LAYERS[p.layer][0]}</b> ${nameOf(p.motor.joint.id)} motor`);
     }
     hoverAt = null;
   }
   const hot = hovered && !press ? hovered : null;
   for (const m of robot.meshes) {
-    const lit = m === chosen?.mesh ? 0.5 : hot && (study ? hot.id && hot.id !== current && m.userData.joint === hot.id : m === hot.mesh) ? 0.42 : 0;
+    const lit = m === chosen?.mesh ? (lens.now > 2 ? 0.16 : 0.5) : hot && (hot.dot ? m.userData.joint === hot.id : m === hot.mesh) ? (lens.now > 1.6 ? 0.02 : 0.1) : 0;
     const e = damp(m.userData.glow ?? 0, lit, 14, dt);
     if (Math.abs(e - (m.userData.glow ?? 0)) > 1e-4) { m.userData.glow = e; m.material.color.copy(m.userData.paint).lerp(ORANGE, Math.min(1, e * 1.7)); m.material.emissive.copy(ORANGE).multiplyScalar(e * 0.3); }
   }
@@ -971,6 +1026,7 @@ function tick(dt, draw = true) {
   motors.glow(inner?.motor.joint.id, inner?.layer);
 
   root.dataset.study = study;
+  root.dataset.close = lens.now > 1.5;
   if (study && sweep) {
     const span = toDeg(joint.max - joint.min);
     shown = Math.abs(span - shown) < 0.6 ? span : damp(shown, span, 7, dt);
@@ -1020,7 +1076,7 @@ if (query.has('still')) {
   // Frame by frame, for recording: g1.step(seconds, draw)
   sweep?.update(9, false);
   tick(1e-3);
-  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), part2: (n) => remove(robot.meshes.filter((m) => m.name === n)), sever, open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, get life() { return life; } };
+  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), part2: (n) => remove(robot.meshes.filter((m) => m.name === n)), sever, open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, lens, cam, get life() { return life; } };
 } else {
   let last = performance.now();
   const watched = !query.has('tier');

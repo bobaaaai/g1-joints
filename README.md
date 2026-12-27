@@ -10,6 +10,7 @@ A Unitree G1 humanoid in your browser. Take it apart down to the motor screws, c
 
 - **Take parts off.** Click a part: a card says what it does and offers to take it off, open the motor or show how the joint turns. Parts you removed can go back one by one. 93 parts come from the open model, and 29 motors open up into boards, coils, magnets, gears, bearings and screws.
 - **Tell it what to do.** Type "walk 3 steps, then wave twice" or "remove the battery and squat" in English or Russian. Simple rules in `src/talk.js` read it, nothing leaves the page.
+- **Look closer.** Scroll, pinch or press + and −. Double click the background to step back.
 - **How it works.** Six short notes, each with a live scene, and a game: find the part.
 - **Move, for real.** 33 moves. The body is simulated by MuJoCo in the browser: motors push, the floor pushes back.
 - **Shove it, or throw a ball.** It leans, takes a step, or falls and gets hoisted by its shoulder loops.
