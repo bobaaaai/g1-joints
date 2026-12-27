@@ -919,7 +919,7 @@ function frameCamera(dt) {
   camera.position.y = Math.max(0.03, camera.position.y);
   camera.lookAt(spot.copy(cam.aim).add(lens.at));
   camera.setViewOffset(w, h, -w * cam.shift, tall ? h / 2 - roof - room / 2 : h * lerp(0.045, 0.075, Math.max(apart, mode === 'alive' ? 0.8 : 0)), w, h);
-  if (window.film) { const f = window.film; camera.position.set(...f.eye); camera.lookAt(...f.at); camera.fov = f.fov ?? 24; camera.setViewOffset(w, h, -w * (f.x ?? 0), -h * (f.y ?? 0), w, h); } // directed shots for the trailer
+  if (window.film) { const f = window.film; camera.position.set(...f.eye); camera.lookAt(...f.at); if (f.roll) camera.rotateZ(f.roll); camera.fov = f.fov ?? 24; camera.setViewOffset(w, h, -w * (f.x ?? 0), -h * (f.y ?? 0), w, h); } // directed shots for the trailer
   camera.near = 0.02;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
