@@ -8,3 +8,11 @@ MuJoCo Playground: the G1 joystick policy (g1_policy.onnx) and the G1 model it w
 https://github.com/google-deepmind/mujoco_playground
 Changes: the policy weights are stored as a plain list of numbers; pictures were removed from the model,
 the foot shape is slightly larger, and collision shapes were added so the body can fall on the floor.
+
+SO-101 robot arm assembly by The Robot Studio, Apache License 2.0, see SO-ARM100-LICENSE.txt.
+https://github.com/TheRobotStudio/SO-ARM100
+Changes: converted from STEP to triangles, servo pieces and cables given readable names.
+
+This site also ships occt-import-js 0.0.23 and Open CASCADE Technology, unmodified, as a separate file,
+under the GNU LGPL 2.1, see OCCT-IMPORT-JS-LICENSE.txt and OCCT-LICENSE.txt.
+https://github.com/kovacsv/occt-import-js

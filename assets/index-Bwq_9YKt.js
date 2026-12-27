@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./app-aZuFEu1s.js","./preload-helper-Ct5FWWRu.js","./BufferGeometryUtils-zXUbeCzx.js","./three.module-CXWsi-1D.js","./stage-DqHmttAJ.js","./life-6zYSI7lK.js"])))=>i.map(i=>d[i]);
+import"./style-Ci2-3snk.js";import{_ as t}from"./preload-helper-Ct5FWWRu.js";t(()=>import("./app-aZuFEu1s.js"),__vite__mapDeps([0,1,2,3,4,5]),import.meta.url).catch(e=>{console.error(e),document.documentElement.dataset.ready="failed"});
