@@ -38,6 +38,8 @@ LAYERS[0][1] = 'Closes the motor and carries heat away. Unitree lists local air 
 const lathe = (pts, seg = 72) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), seg).rotateX(Math.PI / 2);
 const ring = (r0, r1, z0, z1, b = 0.02, seg = 72) => lathe([[r0, z0 + b], [r0 + b, z0], [r1 - b, z0], [r1, z0 + b], [r1, z1 - b], [r1 - b, z1], [r0 + b, z1], [r0, z1 - b], [r0, z0 + b]], seg).toNonIndexed();
 const flat = (g) => { g = g.index ? g.toNonIndexed() : g; g.computeVertexNormals(); g.deleteAttribute('uv'); return g; };
+// Deep places are darker, as if light could not reach them.
+const shade = (g) => { const p = g.attributes.position, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const r = Math.hypot(p.getX(i), p.getY(i)); c.fill(0.5 + 0.5 * Math.min(1, Math.max(0, (r - 0.12) / 0.75)), i * 3, i * 3 + 3); } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; };
 const merge = (list) => mergeGeometries(list.map((g) => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv'); return g; }));
 const around = (n, make) => Array.from({ length: n }, (_, i) => make(i).rotateZ((i / n) * Math.PI * 2));
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
@@ -86,7 +88,7 @@ const GAP = 0.5;
 
 export function makeMotors(robot) {
   const group = new THREE.Group();
-  const std = (o) => new THREE.MeshStandardMaterial(o);
+  const std = (o) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
   const paint = {
     steel: std({ color: '#aab0b7', metalness: 0.9, roughness: 0.3 }), alloy: std({ color: '#d5d9de', metalness: 0.75, roughness: 0.34 }), dark: std({ color: '#1b1d21', roughness: 0.5 }),
     pcb: std({ color: '#14694c', roughness: 0.42 }), white: std({ color: '#f1f2f0', roughness: 0.4 }), copper: std({ color: '#d0743a', metalness: 0.8, roughness: 0.32 }), magnet: std({ color: '#3a3f49', metalness: 0.6, roughness: 0.35 }), brass: std({ color: '#d8b25a', metalness: 0.85, roughness: 0.3 }),
@@ -102,7 +104,7 @@ export function makeMotors(robot) {
   });
   const n = list.length;
   const make = (geometry, material, per, layer) => {
-    const m = new THREE.InstancedMesh(geometry, paint[material].clone(), n * per);
+    const m = new THREE.InstancedMesh(shade(geometry), paint[material].clone(), n * per);
     m.frustumCulled = false;
     m.castShadow = m.receiveShadow = true;
     m.userData = { layer, per };
@@ -120,12 +122,14 @@ export function makeMotors(robot) {
   const M = new THREE.Matrix4(), A = new THREE.Matrix4(), B = new THREE.Matrix4(), S = new THREE.Matrix4(), P = new THREE.Vector3(), Q = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), ZA = new THREE.Vector3(0, 0, 1);
   const z = (i, m) => REST[i] + (i - 4.5) * GAP * m;
   const spin = (layer, k) => (layer === 4 ? k.joint.angle * k.ratio : layer === 7 || layer === 9 ? k.joint.angle : 0);
-  const update = (out, spread) => {
-    group.visible = out > 0.004;
+  const update = (allOut, allSpread) => {
+    group.visible = list.some((k) => (k.show ?? 0) > 0.01);
     if (!group.visible) return;
     list.forEach((k, i) => {
+      const out = Math.max(allOut, k.o ?? 0), spread = Math.max(allSpread, k.o ?? 0);
+      k.spread = spread;
       P.copy(k.out).multiplyScalar(out).add(k.at);
-      k.base.multiplyMatrices(k.frame.matrixWorld, A.compose(P, k.turn, ONE)).multiply(S.makeScale(k.R * (k.show ?? 1), k.R * (k.show ?? 1), k.R * (k.show ?? 1)));
+      k.base.multiplyMatrices(k.frame.matrixWorld, A.compose(P, k.turn, ONE)).multiply(S.makeScale(k.R * (k.show ?? 0), k.R * (k.show ?? 0), k.R * (k.show ?? 0)));
       k.centre.setFromMatrixPosition(k.base);
       for (const m of solids) {
         const { layer } = m.userData;
@@ -145,7 +149,7 @@ export function makeMotors(robot) {
     });
     for (const m of all) { m.instanceMatrix.needsUpdate = true; m.boundingSphere = null; }
   };
-  const point = (k, layer, spread) => (layer === 10 ? P.set(0.55, 0, z(9, spread) + 0.06 + spread * 0.42) : P.set(0, 0, z(layer, spread))).clone().applyMatrix4(k.base);
+  const point = (k, layer, spread = k.spread) => (layer === 10 ? P.set(0.55, 0, z(9, spread) + 0.06 + spread * 0.42) : P.set(0, 0, z(layer, spread))).clone().applyMatrix4(k.base);
   let lit = null;
   const glow = (id, layer) => {
     const key = id ? `${id}/${layer}` : null;

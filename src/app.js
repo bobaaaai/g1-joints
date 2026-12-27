@@ -6,7 +6,12 @@ import { makeMotors, LAYERS } from './motors.js';
 import { VISOR } from './parts.js';
 import { COMMANDS } from './commands.js';
 import { WALKS } from './life.js';
-import { LIMBS, HINTS, nameOf, doesOf, viewOf } from './joints.js';
+import { finishes, own } from './finish.js';
+import { GUIDE } from './guide.js';
+import { QUIZ } from './quiz.js';
+import { understand } from './talk.js';
+import { makeSound } from './music.js';
+import { LIMBS, HINTS, nameOf, doesOf, viewOf, HOME } from './joints.js';
 
 const rad = THREE.MathUtils.degToRad;
 // Taken apart, the robot spreads its limbs so the pieces do not cover each other.
@@ -27,15 +32,7 @@ const canvas = $('#stage');
 const stage = makeStage(canvas, { tier: query.has('tier') ? Number(query.get('tier')) : coarse ? 2 : 0 });
 const { scene, camera, key, see } = stage;
 
-const finishes = {
-  shell: new THREE.MeshPhysicalMaterial({ color: '#f4f5f6', roughness: 0.4, clearcoat: 0.6, clearcoatRoughness: 0.2 }),
-  dark: new THREE.MeshPhysicalMaterial({ color: '#17191c', roughness: 0.38, metalness: 0.2, clearcoat: 0.5, clearcoatRoughness: 0.3 }),
-  alloy: new THREE.MeshStandardMaterial({ color: '#9aa0a7', roughness: 0.3, metalness: 0.88 }),
-  grey: new THREE.MeshPhysicalMaterial({ color: '#565c65', roughness: 0.5, clearcoat: 0.2, clearcoatRoughness: 0.5 }),
-  rubber: new THREE.MeshStandardMaterial({ color: '#1b1c1f', roughness: 0.72 }),
-  glass: new THREE.MeshPhysicalMaterial({ color: '#050608', roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.03 }),
-};
-const robot = await loadRobot((_, __, finish) => finishes[finish], (p) => $('main').style.setProperty('--loaded', p));
+const robot = await loadRobot((_, __, finish) => ({ clone: () => own(finish) }), (p) => $('main').style.setProperty('--loaded', p));
 scene.add(robot.root);
 
 // The open file ships without the face plate, so the visor is ours.
@@ -50,8 +47,11 @@ visor.castShadow = visor.receiveShadow = true;
 }
 head.add(visor);
 robot.meshes.push(visor);
+// A ring of light in the face plate shows the mood: blue is fine, orange is falling, dark is off.
+const halo = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.022, 10, 90).rotateY(Math.PI / 2).translate(0.8, 0, 0), new THREE.MeshBasicMaterial({ color: '#7cc4ff', toneMapped: false }));
+visor.add(halo);
 const ORANGE = new THREE.Color('#ff4b1f');
-for (const m of robot.meshes) { m.material.emissive = new THREE.Color(0, 0, 0); m.userData.paint = m.material.color.clone(); }
+for (const m of robot.meshes) { Object.assign(m.userData, { parent: m.parent, homeQ: m.quaternion.clone(), homeS: m.scale.clone(), off: 0, offTo: 0 }); m.material.emissive = new THREE.Color(0, 0, 0); m.userData.paint = m.material.color.clone(); }
 
 const motors = makeMotors(robot);
 scene.add(motors.group);
@@ -79,18 +79,20 @@ scene.add(marks);
 // ---------- state
 let mode = 'joint';               // 'joint' studies one joint, 'alive' hands the body to physics
 let current = null, joint = null, view = null, sweep = null, leaving = [];
-let goal = 0, demo = null, shown = 170;
+let goal = 0, demo = null, shown = 0, breath = 0;
 let life = null, loading = null, waiting = null;
+let xray = false, note = null;
 let apart = 0, apartTo = 0, stageOf = { out: 0, spread: 0 };
 let chosen = null, hovered = null; // { mesh } or { motor, layer }
 const pose = new Map();
 const base = { x: 0, y: 0, yaw: 0 };
 const blend = { w: 1, angles: new Map(), p: V3(), q: new THREE.Quaternion() };
 const orbit = { az: 0, el: 0 };
-const cam = { az: rad(64), el: rad(4), dist: 3.55, aim: V3(0.1, 0.64, 0), shift: 0.135, rise: 0 };
+const cam = { az: rad(64), el: rad(4), dist: 3.55, aim: V3(0.1, 0.64, 0), shift: 0.09 };
 
 // ---------- panel
-const slider = $('#angle'), apartSlider = $('#apart');
+const slider = $('#angle');
+const sound = makeSound();
 const bars = new Map();
 for (const [label, ids] of LIMBS) {
   const li = document.createElement('li');
@@ -111,13 +113,18 @@ for (const [label, ids] of LIMBS) {
   $('#rail').append(li);
 }
 const chips = new Map();
-for (const [name, c] of [['stand', COMMANDS.stand], ['walk', WALKS.walk], ['turn', WALKS.turn], ...Object.entries(COMMANDS).slice(1), ['off', { label: 'Power off' }]]) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = c.label;
-  b.addEventListener('click', () => order(name));
-  chips.set(name, b);
-  $('#commands').append(b);
+const button = (text, act, cls) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; if (cls) b.className = cls; b.addEventListener('click', act); return b; };
+const quick = ['stand', 'walk', 'wave', 'dance', 'box', 'squat'];
+const labelOf = (n) => (COMMANDS[n] ?? WALKS[n]).label;
+for (const n of quick) { const b = button(labelOf(n), () => { queue = []; order(n); }); chips.set(n, b); $('#commands').append(b); }
+$('#commands').append(button('All moves', () => { $('#moves').hidden = !$('#moves').hidden; }, 'more'), button('Throw a ball', throwBall, 'ball'));
+{ const b = button('Power off', () => { queue = []; order('off'); }, 'off'); chips.set('off', b); $('#commands').append(b); }
+for (const group of ['Move', 'Greet', 'Dance', 'Sport', 'Pose']) {
+  const names = [...(group === 'Move' ? Object.keys(WALKS) : []), ...Object.keys(COMMANDS).filter((n) => COMMANDS[n].group === group)];
+  const row = document.createElement('div');
+  row.innerHTML = `<b>${group}</b>`;
+  for (const n of names) { const b = button(labelOf(n), () => { queue = []; order(n); $('#moves').hidden = true; }); row.append(b); if (!chips.has(n)) chips.set(n, b); }
+  $('#moves').append(row);
 }
 const dots = HINTS.map((id) => {
   const el = document.createElement('i');
@@ -129,6 +136,17 @@ const say = (el, text) => { if (el.textContent !== text) el.textContent = text; 
 
 // ---------- joint study
 function endSweep() { if (sweep) leaving.push(sweep); sweep = null; }
+function goHome({ instant = false } = {}) {
+  endSweep();
+  if (current) bars.get(current).removeAttribute('aria-current');
+  current = joint = null;
+  demo = null;
+  view = HOME;
+  for (const j of robot.joints.values()) { pose.set(j.id, rad(HOME.pose[j.id] ?? 0)); if (instant) robot.set(j, pose.get(j.id)); }
+  orbit.az = orbit.el = 0;
+  if (!instant) try { history.replaceState(null, '', location.pathname + location.search); } catch { /* framed */ }
+  card();
+}
 function select(id, { instant = false } = {}) {
   chosen = null;
   if (mode === 'alive') {
@@ -188,6 +206,7 @@ function wake() {
     .catch((e) => { console.error(e); loading = null; waiting = null; say($('#does'), 'The physics engine did not load. Check the connection and press the button again.'); });
   return loading;
 }
+let queue = [], now = null;
 function order(name) {
   if (!life) { waiting = name; wake(); card(); return; }
   chosen = null;
@@ -213,20 +232,38 @@ const HOWTO = coarse ? 'Real physics. Drag a limb to shove it.' : 'Real physics.
 
 // ---------- card
 function card() {
-  root.dataset.mode = chosen ? 'part' : mode === 'joint' && apartTo > 0.2 && demo === null ? 'apart' : mode;
-  if (chosen?.mesh) {
-    const { part } = chosen.mesh.userData;
+  root.dataset.mode = chosen ? 'part' : mode === 'joint' && apartTo > 0.2 && demo === null ? 'apart' : mode === 'joint' && !joint ? 'home' : mode;
+  const acts = $('#actions');
+  acts.replaceChildren();
+  if (chosen?.mesh && !(note && !wide.matches)) {
+    const m = chosen.mesh, { part, link } = m.userData;
     say($('#name'), part.name); say($('#does'), part.note);
     facts([['Where', part.region], ['Size', `${part.size.join(' × ')} mm`], ['Shape', part.drawn ? 'Our drawing' : 'Unitree’s open model']]);
-  } else if (chosen) {
-    const { motor: k, layer } = chosen, [name, note] = LAYERS[layer];
-    say($('#name'), name); say($('#does'), note);
+    acts.append(button('Take it off', () => { chosen = null; remove([m]); }, 'main'));
+    const limb = part.finish === 'shell' || ARM.test(link) ? wholeOf(m) : null, moving = u0(m) || /motor/i.test(part.name);
+    if (limb) acts.append(button(limb.label, () => { chosen = null; remove(limb.list); }));
+    const [k] = motorsOf(link);
+    if (k && moving) acts.append(button('Open the motor', () => openMotor(k)));
+    if (m.userData.joint && !part.drawn && u0(m)) acts.append(button('Show how it turns', () => select(m.userData.joint)));
+  } else if (chosen && !(note && !wide.matches)) {
+    const { motor: k, layer } = chosen, [name, text] = LAYERS[layer];
+    say($('#name'), name); say($('#does'), text);
     facts([['Motor', nameOf(k.joint.id)], ['Type and gear', `${k.type}, ${k.ratio}:1`], ['Shape', 'Our drawing']]);
+    acts.append(button('Next piece', () => { chosen = { motor: k, layer: (layer + 9) % 11 }; card(); }, 'main'));
+    if (apart < 0.5) acts.append(button('Close the motor', () => { closeMotors(); chosen = null; card(); }));
+  } else if (note && !wide.matches) {
+    const [, title, text] = GUIDE.find((g) => g[0] === note);
+    say($('#name'), title); say($('#does'), text); facts([]);
   } else if (waiting) {
     say($('#name'), 'Waking up'); say($('#does'), 'Loading the physics engine, about 2 MB.'); facts([]);
   } else if (mode === 'joint' && apartTo > 0.2 && demo === null) {
-    say($('#name'), 'Taken apart'); say($('#does'), `Click any part to see what it does. ${coarse ? 'Drag' : 'Drag the background'} to look around.`);
+    say($('#name'), 'Taken apart'); say($('#does'), `Click any part to see what it does. Commands still work. ${coarse ? 'Drag' : 'Drag the background'} to look around.`);
     facts([['From Unitree’s open model', `${REAL} parts`], ['Drawn by us', `${DRAWN} parts`]]);
+    acts.append(button('Put it back together', whole, 'main'));
+  } else if (mode === 'joint' && !joint) {
+    say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap' : 'Click'} any part to see what it does and take it off. ${coarse ? 'Tap' : 'Click'} a white dot to see how a joint turns.`);
+    facts([['Joints', '29'], ['Parts to take off', String(REAL)], ['Weight', `${robot.mass.toFixed(0)} kg`]]);
+    acts.append(button('Take it all apart', () => setApart(1), 'main'));
   } else if (mode === 'joint') {
     say($('#name'), nameOf(current)); say($('#does'), doesOf(current));
     facts([['Torque limit', `${joint.torque} N·m`], ['Weight it moves', `${joint.mass.toFixed(1)} kg`]]);
@@ -234,17 +271,220 @@ function card() {
 }
 let slow = 0;
 function aliveCard(dt) {
-  if (chosen || mode !== 'alive' || waiting) return;
+  if (chosen || mode !== 'alive' || waiting || (note && !wide.matches)) return;
   const { mode: m, command } = life.state, d = life.data;
   const c = COMMANDS[command] ?? WALKS[command];
-  say($('#name'), m === 'off' ? 'Powered off' : m === 'fallen' ? 'Down' : m === 'lift' ? 'Getting up' : m === 'walker' && !WALKS[command] ? 'Recovering' : c?.doing ?? 'Standing');
-  say($('#does'), MOOD[m] && !(m === 'walker' && WALKS[command]) ? MOOD[m] : HOWTO);
+  say($('#name'), m === 'off' ? 'Powered off' : m === 'fallen' ? 'Down' : m === 'lift' ? 'Getting up' : m === 'walker' && !WALKS[command] ? (life.state.stopping ? 'Stopping' : 'Recovering') : c?.doing ?? 'Standing');
+  say($('#does'), life.state.stopping ? 'A walking robot cannot freeze at once. It takes a few more steps first.' : MOOD[m] && !(m === 'walker' && WALKS[command]) ? MOOD[m] : HOWTO);
   if ((slow -= dt) > 0) return;
   slow = 0.25;
   let best = 0, who = 0;
   for (let i = 0; i < 29; i++) { const f = Math.abs(d.actuator_force[i]); if (f > best) { best = f; who = i; } }
   facts([['Speed', `${Math.hypot(d.qvel[0], d.qvel[1]).toFixed(1)} m/s`], ['Hardest working motor', m === 'off' ? 'none' : `${nameOf(life.names[who])}, ${Math.round(best)} N·m`]]);
 }
+
+// ---------- taking parts off
+const removed = new Set();
+const u0 = (m) => m.userData.move.lengthSq() < 1e-6; // the main piece of a link
+const lifted = (m) => m.userData.fly || m.userData.gone;
+function remove(list) {
+  let i = 0;
+  for (const m of list) {
+    if (!m || lifted(m)) continue;
+    const u = m.userData, out = u.move.clone().transformDirection(u.parent.matrixWorld);
+    scene.attach(m);
+    if (out.lengthSq() < 0.01) out.copy(camera.position).sub(m.position).setY(0).normalize();
+    u.fly = { t: -0.05 * i++, v: out.multiplyScalar(1.1 + Math.random() * 0.5).add(V3(0, 1.2, 0)), w: V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(9), hits: 0 };
+    removed.add(m);
+  }
+  sound.click();
+  tray(); card();
+}
+function restore(list) {
+  for (const m of list) {
+    const u = m.userData;
+    if (!removed.delete(m)) continue;
+    u.fly = null; u.gone = false; u.off = 1.4; u.offTo = 0; u.show = 0;
+    u.parent.add(m);
+    m.position.copy(u.home).addScaledVector(u.move, 1.4); m.quaternion.copy(u.homeQ); m.scale.copy(u.homeS);
+  }
+  sound.click();
+  tray(); card();
+}
+function fly(dt) {
+  for (const m of removed) {
+    const u = m.userData, f = u.fly;
+    if (!f) continue;
+    if ((f.t += dt) < 0) continue;
+    f.v.y -= 9.8 * dt;
+    m.position.addScaledVector(f.v, dt);
+    m.rotateOnWorldAxis(spot.copy(f.w).normalize(), f.w.length() * dt);
+    const r = m.geometry.boundingSphere, low = m.localToWorld(spot.copy(r.center)).y - r.radius * 0.5 * (m === visor ? 0.06 : 1);
+    if (low < 0 && f.v.y < 0) { m.position.y -= low; if (f.hits++ < 3) sound.drop(Math.min(1, -f.v.y / 3)); f.v.y *= -0.32; f.v.x *= 0.55; f.v.z *= 0.55; f.w.multiplyScalar(0.4); }
+    if (f.t > 2.6) { u.fly = null; u.gone = true; m.visible = false; }
+  }
+}
+const ARM = /shoulder|elbow|wrist/;
+function wholeOf(m) {
+  const { link } = m.userData, side = link.match(/^(left|right)_/)?.[1];
+  if (side && ARM.test(link)) return { label: `Take off the ${side} arm`, list: robot.meshes.filter((x) => x.userData.link.startsWith(side) && ARM.test(x.userData.link)) };
+  const covers = robot.meshes.filter((x) => x.userData.link === link && x !== m && !lifted(x) && x.userData.part.finish === 'shell');
+  return covers.length ? { label: 'Take off all covers here', list: [m, ...covers] } : null;
+}
+function tray() {
+  const t = $('#tray');
+  t.replaceChildren();
+  t.hidden = !removed.size;
+  if (!removed.size) return;
+  const text = document.createElement('span'), list = [...removed], last = list.slice(-4).reverse();
+  text.textContent = 'Put back:';
+  t.append(text, ...last.map((m) => { const b = button(m.userData.part.name, () => restore([m]), 'one'); b.title = m.userData.part.region; return b; }));
+  if (list.length > 1) t.append(button(list.length > 4 ? `All ${list.length}` : 'All', () => restore(list)));
+}
+function openMotor(k) { closeMotors(); k.open = 1; chosen = { motor: k, layer: 3 }; sound.click(); card(); }
+function closeMotors() { for (const k of motors.list) k.open = 0; }
+function setApart(x) { if (x) { restore([...removed]); closeMotors(); } apartTo = x; chosen = null; if (mode === 'joint' && joint) goHome(); sound.click(); card(); }
+function whole() { xray = false; for (const m of robot.meshes) m.userData.offTo = 0; closeMotors(); setApart(0); restore([...removed]); }
+const byWords = (key) => {
+  const has = (re) => re.test(key), side = has(/left|лев/) ? 'left' : has(/right|прав/) ? 'right' : null;
+  const pick = (f) => { const l = robot.meshes.filter((m) => !lifted(m) && f(m.userData, m.name)); return l.length ? l : null; };
+  if (has(/batter|батар|аккум/)) return pick((u, n) => /^torso_link\.(1|2|3|6|8)$/.test(n));
+  if (has(/face|visor|mask|лиц|маск/)) return [visor];
+  if (has(/head|helmet|голов|шлем/)) return pick((u, n) => n === 'head_link');
+  if (has(/logo|лого/)) return pick((u, n) => n === 'logo_link');
+  if (has(/chest|torso|груд|корпус/)) return pick((u, n) => n === 'torso_link');
+  if (has(/hand|кист|ладон/)) return pick((u, n) => /rubber_hand/.test(n) && (!side || n.startsWith(side)));
+  if (has(/\barm|рук/)) return pick((u) => ARM.test(u.link) && u.link.startsWith(side ?? 'left'));
+  if (has(/foot|feet|shoe|sole|стоп|ботин|подош/)) return pick((u, n) => /ankle_roll/.test(n) && (!side || n.startsWith(side)));
+  if (has(/cover|shell|armou?r|cloth|панцир|обшив|крышк|корпус/)) return pick((u) => u.part.finish === 'shell' && (!side || u.link.startsWith(side)));
+  const words = key.split(' ').filter((w) => w.length > 2 && !/left|right|the/.test(w));
+  return words.length ? pick((u) => words.every((w) => u.part.name.toLowerCase().includes(w)) && (!side || u.link.startsWith(side))) : null;
+};
+
+// ---------- doing what it is told
+const answer = (html) => { const r = $('#reply'); r.hidden = !html; r.innerHTML = html ?? ''; };
+const safe = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+let plan = [];
+const showPlan = () => answer(plan.map((p) => `<span${p === now?.step ? ' class="on"' : p.done ? ' class="done"' : ''}>${safe(p.label)}</span>`).join(' '));
+let words = 0;
+$('#talk').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const box = $('#say'), text = box.value.trim();
+  if (!text) return;
+  const { steps, lost } = understand(text, byWords);
+  box.value = '';
+  $('#moves').hidden = true;
+  if (!steps.length) { answer(`I do not know how to do “${safe(lost.join(', ') || text)}”. Try: walk 3 steps, raise your left arm, remove the battery.`); return; }
+  now = null; plan = steps; queue = steps.slice(); note = null; guideMark();
+  chosen = null; closeMotors(); card(); showPlan();
+  if (lost.length) $('#reply').insertAdjacentHTML('beforeend', ` <em>skipped: ${safe(lost.join(', '))}</em>`);
+});
+function runQueue(dt) {
+  if (!now) {
+    if (!queue.length) return;
+    const step = queue.shift();
+    now = { step, t: 0 };
+    if (step.kind === 'move') order(step.name);
+    else if (step.kind === 'off') order('off');
+    else if (step.kind === 'pose') { const key = `said${words++}`; COMMANDS[key] = step.make(); order(key); }
+    else if (step.kind === 'remove') remove(step.part);
+    else if (step.kind === 'apart') setApart(1);
+    else if (step.kind === 'whole') whole();
+    else if (step.kind === 'music') music(step.on);
+    showPlan();
+    return;
+  }
+  const { step } = now, body = ['move', 'pose', 'off'].includes(step.kind);
+  if (body && (waiting || mode !== 'alive')) return;
+  if (body && step.kind !== 'off' && ['lift', 'fallen', 'off'].includes(life.state.mode)) { if (life.state.mode === 'off') life.command('stand'); now.t = 0; now.x = undefined; now.again = true; return; }
+  if (now.again) { now.again = false; order(step.name ?? life.state.command); }
+  now.t += dt;
+  if (body) {
+    const q = life.data.qpos, h = life.heading();
+    if (now.x === undefined) Object.assign(now, { x: q[0], y: q[1], h, turned: 0 });
+    now.turned += Math.atan2(Math.sin(h - now.h), Math.cos(h - now.h)); now.h = h;
+    const late = now.t > 25;
+    if (step.degrees ? Math.abs(now.turned) < rad(step.degrees) - 0.12 && !late : step.meters ? Math.hypot(q[0] - now.x, q[1] - now.y) < step.meters && !late : now.t < (step.kind === 'off' ? 2.4 : step.secs) + (WALKS[step.name] ? 0.5 : 0.8)) return;
+  } else if (now.t < 1.6) return;
+  step.done = true;
+  now = null;
+  if (!queue.length) { if (body && step.kind !== 'off') order('stand'); showPlan(); setTimeout(() => { if (!now && !queue.length) answer(null); }, 2500); }
+}
+
+// ---------- balls
+const balls = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.11, 40, 28), new THREE.MeshPhysicalMaterial({ color: '#ff5a2b', roughness: 0.5, clearcoat: 0.6, clearcoatRoughness: 0.3 })); m.castShadow = true; m.visible = false; scene.add(m); return m; });
+function throwBall() {
+  if (!life || mode !== 'alive') { order('stand'); if (!life) { pending = throwBall; return; } setTimeout(throwBall, 900); return; }
+  const b = life.bodies.torso_link * 3, X = life.data.xpos, a = cam.az + (Math.random() - 0.5) * 0.9, d = 2.1, sp = 7.5, T = d / sp;
+  const from = [X[b] + Math.cos(a) * d, X[b + 1] + Math.sin(a) * d, 1.05];
+  balls[life.toss(from, [-Math.cos(a) * sp, -Math.sin(a) * sp, (X[b + 2] + 0.14 - from[2] + 4.9 * T * T) / T])].visible = true;
+  sound.click();
+}
+let pending = null;
+
+// ---------- how it works
+const notes = GUIDE.map(([id, title, text]) => {
+  const li = document.createElement('li'), b = button(title, () => scene_(id)), p = document.createElement('p');
+  p.textContent = text; p.hidden = true;
+  b.setAttribute('aria-expanded', 'false');
+  li.append(b, p); $('#notes').append(li);
+  return { id, b, p };
+});
+function guideMark() { for (const n of notes) { n.p.hidden = n.id !== note; n.b.setAttribute('aria-expanded', n.id === note); } if (!wide.matches) $('#guide').open = false; }
+function scene_(id) {
+  if (note === id) { note = null; guideMark(); whole(); return; }
+  quiz = null; whole(); queue = []; now = null; answer(null);
+  note = id; guideMark();
+  const find = (n) => robot.meshes.find((m) => m.name === n);
+  if (id === 'battery') { chosen = { mesh: find('torso_link.1') }; for (const n of [1, 2, 3, 6, 8]) find(`torso_link.${n}`).userData.offTo = 1; }
+  if (id === 'motor') { if (mode === 'joint' && current !== 'left_knee') select('left_knee'); const k = motors.list.find((x) => x.joint.id === 'left_knee'); k.open = 1; chosen = { motor: k, layer: 4 }; }
+  if (id === 'ankle') { chosen = { mesh: find('left_knee_link.7') }; for (const n of [1, 3]) find(`left_knee_link.${n}`).userData.offTo = 1; }
+  if (id === 'balance') { order('stand'); if (life) setTimeout(throwBall, 1200); else pending = throwBall; }
+  if (id === 'walk') order('walk');
+  if (id === 'xray') { xray = true; if (mode === 'joint') goHome(); }
+  card();
+}
+
+// ---------- a game: find the part
+let quiz = null;
+const quizLi = document.createElement('li');
+quizLi.append(button('Play: find the part', () => (quiz ? endQuiz() : startQuiz()), 'play'));
+$('#notes').append(quizLi);
+const ask = () => { const [q] = QUIZ[quiz.i]; quiz.first = true; quiz.busy = false; answer(`<small>${quiz.i + 1} of ${QUIZ.length}</small> ${safe(q)}`); };
+function startQuiz() { whole(); note = null; guideMark(); chosen = null; queue = []; now = null; quiz = { i: 0, score: 0 }; if (joint) goHome(); order('stand'); ask(); if (!wide.matches) $('#guide').open = false; }
+function endQuiz() { quiz = null; answer(null); card(); }
+function guess(p) {
+  if (quiz.busy) return;
+  const [, right, fact] = QUIZ[quiz.i], name = p.mesh?.name ?? '';
+  if (right.test(name)) {
+    quiz.busy = true;
+    if (quiz.first) quiz.score += 1;
+    p.mesh.userData.offTo = 1; sound.click();
+    order(['clap', 'handsup', 'flex', 'fly'][quiz.i % 4]);
+    answer(`<b>Yes!</b> ${safe(fact)}`);
+    setTimeout(() => {
+      p.mesh.userData.offTo = 0;
+      if (!quiz) return;
+      if (++quiz.i < QUIZ.length) { order('stand'); ask(); return; }
+      answer(`<b>${quiz.score} of ${QUIZ.length}</b> on the first try. ${quiz.score > 5 ? 'You could work in its repair shop.' : 'Take it apart once more and play again.'}`);
+      quiz = null; order('dance');
+      setTimeout(() => { if (!quiz && !queue.length && !now) answer(null); }, 7000);
+    }, 4200);
+  } else {
+    quiz.first = false;
+    order('no');
+    answer(`That is the ${safe((p.mesh?.userData.part.name ?? 'motor').toLowerCase())}. ${safe(QUIZ[quiz.i][0])}`);
+    setTimeout(() => { if (quiz && !quiz.busy) order('stand'); }, 1900);
+  }
+}
+
+// ---------- music
+function music(on) { if (on) sound.play(); else sound.stop(); $('#music').setAttribute('aria-pressed', on); $('#music').textContent = on ? 'Music on' : 'Music off'; try { localStorage.setItem('music', on ? 'on' : 'off'); } catch { /* private */ } }
+$('#music').addEventListener('click', (e) => { e.stopPropagation(); music(!sound.playing); });
+let wants = true;
+try { wants = localStorage.getItem('music') !== 'off'; } catch { /* private */ }
+addEventListener('click', (e) => { if (wants && !e.target.closest?.('#music')) music(true); wants = false; }, { once: false, capture: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden && sound.playing) { sound.stop(); wants = true; } });
 
 // ---------- pointer
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), plane = new THREE.Plane(), spot = V3();
@@ -261,15 +501,15 @@ const pick = (e) => {
     const reach = e.pointerType === 'touch' ? 26 : 13;
     let best = null, d = reach;
     for (const dot of dots) { if (dot.el.hidden) continue; const l = Math.hypot(dot.x - e.clientX, dot.y - e.clientY); if (l < d) { d = l; best = dot.id; } }
-    if (best) return { id: best };
-    const k = sweep.point(joint.angle, sweep.radius).project(camera);
-    if (Math.hypot(((k.x + 1) / 2) * stage.size.w - e.clientX, ((1 - k.y) / 2) * stage.size.h - e.clientY) < reach * 1.8) return { id: current, own: true };
+    if (best) return { id: best, dot: true };
+    const k = sweep?.point(joint.angle, sweep.radius).project(camera);
+    if (k && Math.hypot(((k.x + 1) / 2) * stage.size.w - e.clientX, ((1 - k.y) / 2) * stage.size.h - e.clientY) < reach * 1.8) return { id: current, own: true };
   }
-  const hit = ray.intersectObjects(robot.meshes, false)[0], inner = motors.pick(ray);
+  const hit = ray.intersectObjects(robot.meshes.filter((m) => !lifted(m) && !(xray && m.userData.part.finish === 'shell')), false)[0], inner = motors.pick(ray);
   if (inner && (!hit || inner.distance < hit.distance)) return { motor: motors.list.find((k) => k.joint.id === inner.joint), layer: inner.layer };
   if (!hit) return null;
   let own = false;
-  if (mode === 'joint') for (let o = hit.object; o; o = o.parent) if (o === joint.body) own = true;
+  if (mode === 'joint' && joint) for (let o = hit.object; o; o = o.parent) if (o === joint.body) own = true;
   return { id: hit.object.userData.joint, own, mesh: hit.object, point: hit.point };
 };
 const toSim = (v) => [v.x, -v.z, v.y];
@@ -308,12 +548,13 @@ canvas.addEventListener('pointermove', (e) => {
   root.dataset.drag = press.own || press.hold ? 'joint' : 'view';
   tip(null);
 });
-const robotBody = (link) => robot.meshes.find((m) => m.userData.link === link && m !== visor).parent;
+const robotBody = (link) => robot.meshes.find((m) => m.userData.link === link && m !== visor).userData.parent;
 const done = (click) => {
   if (click && press && !press.moved) {
     const { p } = press;
-    if (!p) { if (chosen) { chosen = null; card(); } } else if (studying() && p.id) select(p.id);
-    else if (p.mesh || p.motor) { const same = chosen && chosen.mesh === p.mesh && chosen.motor === p.motor && chosen.layer === p.layer; chosen = same ? null : p; if (chosen) orbit.az = orbit.el = 0; card(); }
+    if (quiz && p?.mesh) { guess(p); press = null; delete root.dataset.drag; return; }
+    if (!p) { $('#moves').hidden = true; if (chosen) { chosen = null; closeMotors(); card(); } else if (studying() && joint) goHome(); } else if (p.dot) select(p.id);
+    else if (p.mesh || p.motor) { const same = chosen && chosen.mesh === p.mesh && chosen.motor === p.motor && chosen.layer === p.layer; chosen = same ? null : p; if (chosen) orbit.az = orbit.el = 0; note = null; guideMark(); card(); }
   }
   life?.release();
   press = null;
@@ -322,10 +563,8 @@ const done = (click) => {
 canvas.addEventListener('pointerup', () => done(true));
 canvas.addEventListener('pointercancel', () => done(false));
 canvas.addEventListener('pointerleave', () => { hoverAt = null; hovered = null; canvas.style.cursor = ''; tip(null); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && chosen) { chosen = null; card(); } });
+addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (chosen) { chosen = null; closeMotors(); card(); } else if (studying() && joint) goHome(); });
 slider.addEventListener('input', () => { demo = null; goal = rad(Number(slider.value)); });
-apartSlider.addEventListener('input', () => { apartTo = Number(apartSlider.value) / 100; if (apartTo < 0.12 && chosen?.motor) chosen = null; card(); });
-$('#take').addEventListener('click', () => { apartTo = apartTo > 0.5 ? 0 : 1; if (!apartTo) chosen = null; card(); });
 
 // The bars are thin, so the whole strip listens and takes the nearest one.
 const rail = $('#rail');
@@ -361,9 +600,9 @@ const wires = $('#wires');
 const KEYPARTS = ['head_link', 'torso_link', 'torso_link.1', 'torso_link.10', 'pelvis_contour_link.1', 'waist_yaw_link.1', 'left_hip_yaw_link', 'left_hip_yaw_link.1', 'left_knee_link.1', 'left_knee_link.7', 'left_ankle_roll_link.3', 'left_elbow_link', 'left_rubber_hand', 'right_shoulder_roll_link', 'right_knee_link', 'right_ankle_roll_link', 'right_wrist_pitch_link'];
 const centre = (m) => m.localToWorld(spot.copy(m.geometry.boundingSphere.center)).clone();
 function labelSet() {
-  if (apart < 0.3) return chosen ? [chosen.mesh ? { text: chosen.mesh.userData.part.name, at: centre(chosen.mesh), on: true } : null].filter(Boolean) : [];
   const motorTag = (k) => ({ text: `${nameOf(k.joint.id)} motor`, at: k.centre.clone() });
-  if (chosen?.motor) return LAYERS.map(([name], i) => ({ text: name, at: motors.point(chosen.motor, i, stageOf.spread), on: i === chosen.layer }));
+  if (chosen?.motor) return LAYERS.map(([name], i) => ({ text: name, at: motors.point(chosen.motor, i), on: i === chosen.layer }));
+  if (apart < 0.3) return [];
   if (chosen?.mesh) {
     const { link } = chosen.mesh.userData;
     return [...robot.meshes.filter((m) => m.userData.link === link).map((m) => ({ text: m.userData.part.name, at: centre(m), on: m === chosen.mesh })),
@@ -415,27 +654,35 @@ const put = (el, p, dot) => {
 
 // ---------- camera
 let panelTop = 0;
-const measure = () => { panelTop = wide.matches ? 0 : innerHeight - $('.card').getBoundingClientRect().top; };
+const measure = () => {
+  if (wide.matches) { panelTop = 0; return; }
+  const bar = ['#tray', '#reply', '#talk', '#commands'].reduce((n, q) => { const e = $(q).offsetHeight; return n + (e ? e + 6 : 0); }, 0);
+  root.style.setProperty('--bar', `${bar}px`);
+  panelTop = innerHeight - $('.card').getBoundingClientRect().top;
+  root.style.setProperty('--panel', `${panelTop}px`);
+};
+const sizes = new ResizeObserver(() => measure());
+for (const q of ['#tray', '#reply', '#talk', '#card']) sizes.observe($(q));
 function frameCamera(dt) {
   const { w, h } = stage.size, tall = w / h < 0.9;
   const fit = tall ? Math.max(1.12, 0.74 / (w / h)) : Math.max(1, 1.62 / (w / h));
   const to = (a, b, k = 4.2) => (dt === null ? b : damp(a, b, k, dt));
-  let az, el, dist, want, shift = 0.135;
+  let az, el, dist, want, shift = 0.09;
   const at = V3(base.x, 0, -base.y);
-  if (chosen && (apart > 0.12 || mode === 'alive')) {
+  if (chosen) {
     if (chosen.mesh) {
       const c = centre(chosen.mesh), g = apart > 0.12 ? robot.meshes.filter((m) => m.userData.link === chosen.mesh.userData.link) : [chosen.mesh];
       const b = new THREE.Box3();
       for (const m of g) b.expandByPoint(centre(m));
       want = b.getCenter(V3()).lerp(c, 0.35);
-      dist = clamp(b.getSize(V3()).length() * 2.7 + chosen.mesh.geometry.boundingSphere.radius * 2.4 + 0.7, 1.15, 2.7);
+      dist = apart > 0.12 ? clamp(b.getSize(V3()).length() * 2.7 + chosen.mesh.geometry.boundingSphere.radius * 2.4 + 0.7, 1.15, 2.7) : clamp(chosen.mesh.geometry.boundingSphere.radius * 9 + 0.6, 1.5, 2.9);
       az = cam.az - orbit.az; el = rad(8);
       const side = chosen.mesh.userData.link.startsWith('right') ? -1 : chosen.mesh.userData.link.startsWith('left') ? 1 : 0;
       az = base.yaw + rad(side < 0 ? -58 : 58);
     } else {
       const k = chosen.motor;
       want = k.centre.clone();
-      dist = k.R * 26 * (0.45 + 0.55 * stageOf.spread);
+      dist = k.R * 26 * (0.45 + 0.55 * (k.spread ?? 0));
       const dir = V3(0, 0, 1).transformDirection(k.base);
       az = Math.atan2(-dir.z, dir.x) + Math.PI / 2 - 0.42; el = rad(12);
       if (Math.abs(dir.y) > 0.7) az = base.yaw + rad(k.joint.id.startsWith('right') ? -60 : 60);
@@ -444,11 +691,11 @@ function frameCamera(dt) {
     }
     shift = 0.09;
   } else if (mode === 'joint') {
-    joint.body.getWorldPosition(spot);
+    if (joint) joint.body.getWorldPosition(spot);
     const full = at.clone().add(V3(0.1 * Math.cos(base.yaw), lerp(view.y, 0.98, Math.min(1, apart * 1.6)), -0.1 * Math.sin(base.yaw)));
     want = spot.clone().lerp(full, 1 - view.near * (1 - apart));
     az = lerp(rad(view.az), rad(34), Math.min(1, apart * 2)) + base.yaw; el = lerp(rad(view.el), rad(8), apart); dist = lerp(view.dist, 6.7, Math.min(1, apart * 1.6));
-    shift = view.az < 0 ? 0.09 : 0.135;
+    shift = 0.09;
   } else {
     want = at.clone().setY(lerp(0.66, 0.98, Math.min(1, apart * 1.6)));
     az = base.yaw0 + rad(52); el = rad(7); dist = lerp(4.3, 6.9, Math.min(1, apart * 1.6)); shift = 0.07;
@@ -476,19 +723,50 @@ function frameCamera(dt) {
 // A chosen part keeps its neighbours, everything else steps aside.
 const motorsOf = (link) => motors.list.filter((k) => k.frame.name === link || k.frame.parent?.name === link);
 function soloUpdate(dt) {
-  const on = chosen && apart > 0.12, link = chosen?.mesh?.userData.link ?? (chosen?.motor && (chosen.motor.frame.name || chosen.motor.frame.parent?.name));
+  const on = chosen && (apart > 0.12 || chosen.motor), link = chosen?.mesh?.userData.link ?? (chosen?.motor && (chosen.motor.frame.name || chosen.motor.frame.parent?.name));
   for (const m of robot.meshes) {
     const keep = !on || (chosen.mesh ? m.userData.link === link : false);
-    const o = damp(m.userData.show ?? 1, keep ? 1 : 0, 9, dt);
+    const u = m.userData;
+    if (u.gone) continue;
+    if (m.material.userData.loose) m.material.userData.loose.value = Math.min(1, Math.max(u.fly ? 1 : 0, u.off * 2, apart * 2.5));
+    const glass = xray && !u.fly && u.part.finish !== 'alloy' && m !== visor;
+    const o = damp(u.show ?? 1, u.fly ? (u.fly.t > 1.7 ? 0 : 1) : !keep ? 0 : glass ? 0.17 : 1, u.fly ? 5 : 9, dt);
     if (Math.abs(o - (m.userData.show ?? 1)) < 1e-4) continue;
     m.userData.show = o;
     if (m.material.transparent !== o < 0.995) { m.material.transparent = o < 0.995; m.material.needsUpdate = true; }
     m.material.opacity = o;
+    m.material.depthWrite = o > 0.6;
     m.castShadow = o > 0.5;
-    m.visible = o > 0.03 || m === head; // the face plate hangs from the head
+    m.visible = o > 0.03 || (m === head && !u.fly && !removed.has(visor)); // the face plate hangs from the head
   }
   const near = on ? (chosen.motor ? [chosen.motor] : motorsOf(link)) : motors.list;
-  for (const k of motors.list) k.show = damp(k.show ?? 1, near.includes(k) ? 1 : 0, 9, dt);
+  const bare = new Set([...removed].map((m) => m.userData.link));
+  for (const k of motors.list) {
+    const seen = near.includes(k) && (apart > 0.02 || k.open || k.o > 0.02 || xray || bare.has(k.frame.name || k.frame.parent?.name) || bare.has(`${k.joint.id}_link`) || (k.joint.id === 'waist_pitch' && bare.has('torso_link')));
+    k.show = damp(k.show ?? 0, seen ? 1 : 0, 9, dt);
+  }
+}
+
+const MOODLIGHT = Object.fromEntries(Object.entries({ steady: '#6fc0ff', walker: '#ffb03a', fallen: '#ff4b1f', lift: '#8dffb0', off: '#05070a' }).map(([k, v]) => [k, new THREE.Color(v)]));
+const up = [false, false];
+// The note about a part opens right beside it.
+const cardEl = $('#card');
+let seat = null;
+function placeCard() {
+  const beside = chosen?.mesh && wide.matches && apart < 0.3;
+  cardEl.classList.toggle('beside', !!beside);
+  if (!beside) { cardEl.style.translate = ''; seat = null; return; }
+  const { w, h } = stage.size, W = cardEl.offsetWidth, H = cardEl.offsetHeight;
+  const p = (chosen.mesh ? centre(chosen.mesh) : chosen.motor.centre.clone()).project(camera), px = ((p.x + 1) / 2) * w, py = ((1 - p.y) / 2) * h;
+  const x = px + 120 + W < w - 190 ? px + 120 : px - 120 - W, y = clamp(py - H / 2, 80, h - H - 170);
+  const at = { x: Math.max(16, x), y };
+  // It lands next to the part and then stays put, so its buttons are easy to hit.
+  if (!seat || seat.of !== chosen.mesh) seat = { of: chosen.mesh, x: at.x, y: at.y, to: at, t: 0 };
+  if (Math.hypot(at.x - seat.to.x, at.y - seat.to.y) > (seat.t < 40 ? 4 : 160)) seat.to = at;
+  seat.t += 1;
+  seat.x += (seat.to.x - seat.x) * 0.25; seat.y += (seat.to.y - seat.y) * 0.25;
+  if (Math.hypot(seat.to.x - seat.x, seat.to.y - seat.y) < 1) Object.assign(seat, { x: Math.round(seat.to.x), y: Math.round(seat.to.y) });
+  cardEl.style.translate = `${seat.x}px ${seat.y}px`;
 }
 
 // ---------- every frame
@@ -515,9 +793,12 @@ function place(dt) {
   } else {
     base.yaw0 = undefined;
     if (demo !== null) goal = runDemo(dt);
+    breath += dt;
+    const air = joint || calm.matches || apart > 0.12 ? 0 : Math.sin(breath * 1.6);
     for (const j of robot.joints.values()) {
       const mine = j === joint, to = apart > 0.12 && demo === null ? SPREAD[j.id] ?? 0 : mine ? goal : pose.get(j.id);
-      robot.set(j, calm.matches ? to : damp(j.angle, to, mine ? 16 : 5.5, dt));
+      const sway = air && (j.id === 'waist_pitch' ? 0.012 : /shoulder_roll|elbow/.test(j.id) ? 0.025 * (j.id.startsWith('left') ? 1 : -1) : 0) * air;
+      robot.set(j, calm.matches ? to : damp(j.angle, to + sway, mine ? 16 : 5.5, dt));
     }
     simQ.setFromAxisAngle(UP, base.yaw);
     p.quaternion.copy(simQ).slerp(blend.q, 1 - b);
@@ -526,13 +807,15 @@ function place(dt) {
     robot.ground();
   }
   robot.root.updateMatrixWorld(true);
+  fly(dt);
+  for (const k of motors.list) k.o = damp(k.o ?? 0, k.open ?? 0, 4, dt);
   motors.update(stageOf.out, stageOf.spread);
+  balls.forEach((m, i) => { if (mode !== 'alive') m.visible = false; if (!m.visible) return; const p = life.balls[i] * 3, q = life.balls[i] * 4, d = life.data; m.position.set(d.xpos[p], d.xpos[p + 2], -d.xpos[p + 1]); m.quaternion.set(d.xquat[q + 1], d.xquat[q + 3], -d.xquat[q + 2], d.xquat[q]); });
 }
 function tick(dt, draw = true) {
-  apart = calm.matches ? apartTo : Math.abs(apartTo - apart) < 5e-4 ? apartTo : damp(apart, apartTo, document.activeElement === apartSlider && press === null ? 9 : 3.2, dt);
-  if (document.activeElement !== apartSlider || Math.abs(Number(apartSlider.value) / 100 - apartTo) > 0.02) apartSlider.value = Math.round(apart * 100);
-  apartSlider.style.setProperty('--at', apart);
-  say($('#take'), apartTo > 0.5 ? 'Put together' : 'Take apart');
+  apart = calm.matches ? apartTo : Math.abs(apartTo - apart) < 5e-4 ? apartTo : damp(apart, apartTo, 3.2, dt);
+  for (const m of robot.meshes) { const u = m.userData; u.off = Math.abs(u.off - u.offTo) < 1e-3 ? u.offTo : damp(u.off, u.offTo, 5, dt); }
+  runQueue(dt);
   place(dt);
   frameCamera(calm.matches ? null : dt);
   if (press?.hold && press.moved) { // where the hand is, at the depth of the limb
@@ -579,16 +862,16 @@ function tick(dt, draw = true) {
   motors.glow(inner?.motor.joint.id, inner?.layer);
 
   root.dataset.study = study;
-  if (study) {
+  if (study && sweep) {
     const span = toDeg(joint.max - joint.min);
     shown = Math.abs(span - shown) < 0.6 ? span : damp(shown, span, 7, dt);
-    say($('#span'), String(Math.round(shown)));
+    say($('#span'), `${Math.round(shown)}°`);
     const r = sweep.radius, k = sweep.scale;
     put($('#stop-min'), sweep.point(joint.min, r + 0.06 * k));
     put($('#stop-max'), sweep.point(joint.max, r + 0.06 * k));
     put($('#now'), sweep.point(joint.angle, r - 0.05 * k));
   }
-  if (mode === 'joint') {
+  if (mode === 'joint' && joint) {
     const now = toDeg(joint.angle);
     say($('#now'), `${signed(now)}°`);
     if (document.activeElement !== slider || demo !== null) slider.value = now;
@@ -596,8 +879,14 @@ function tick(dt, draw = true) {
     slider.setAttribute('aria-valuetext', `${now} degrees`);
   }
   const edge = wide.matches ? Infinity : stage.size.h - panelTop;
-  for (const d of dots) { put(d.el, d.joint.body.getWorldPosition(spot), d); d.el.hidden = !study || d.id === current || d.y > edge; }
+  for (const d of dots) { put(d.el, d.joint.body.getWorldPosition(spot), d); d.el.hidden = !study || d.id === current || d.y > edge || !!chosen || !!quiz; }
   aliveCard(dt);
+  { const m = mode === 'alive' ? life.state.mode : 'steady'; halo.material.color.lerp(MOODLIGHT[m === 'walker' && WALKS[life.state.command] ? 'steady' : m], 1 - Math.exp(-8 * dt)); }
+  if (mode === 'alive') {
+    life.feet().forEach((z, i) => { if (z > 0.075) up[i] = true; else if (up[i] && z < 0.052) { up[i] = false; if (life.state.mode === 'walker') sound.step(1); } });
+    if (pending && blend.w >= 1) { const f = pending; pending = null; setTimeout(f, 700); }
+  }
+  placeCard();
   const doing = mode === 'alive' ? (life.state.mode === 'off' ? 'off' : life.state.command) : waiting;
   for (const [n, b] of chips) { const on = n === doing; if ((b.getAttribute('aria-pressed') === 'true') !== on) b.setAttribute('aria-pressed', on); }
   drawLabels();
@@ -610,8 +899,9 @@ const fromHash = () => { const id = location.hash.slice(1).replace(/-/g, '_'); r
 addEventListener('hashchange', () => { const id = fromHash(); if (id) select(id); });
 say($('#count'), `${REAL} parts from Unitree’s open model, ${DRAWN} drawn by us`);
 
+if (!wide.matches) $('#guide').open = false;
 stage.resize(innerWidth, innerHeight);
-select(fromHash() ?? 'left_knee', { instant: true });
+if (fromHash()) select(fromHash(), { instant: true }); else goHome({ instant: true });
 measure();
 place(1e-3);
 frameCamera(null);
@@ -619,9 +909,9 @@ await document.fonts.ready;
 
 if (query.has('still')) {
   // Frame by frame, for recording: g1.step(seconds, draw)
-  sweep.update(9, false);
+  sweep?.update(9, false);
   tick(1e-3);
-  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { apartTo = x; if (now) apart = x; }, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, get life() { return life; } };
+  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, get life() { return life; } };
 } else {
   let last = performance.now();
   const watched = !query.has('tier');

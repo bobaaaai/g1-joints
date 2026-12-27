@@ -44,8 +44,11 @@ function readSolids(buffer) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const raw = new Int16Array(buffer, base + m.n16, m.count * 4), nor = new Float32Array(m.count * 3);
-    for (let i = 0; i < m.count; i++) for (let k = 0; k < 3; k++) nor[i * 3 + k] = raw[i * 4 + k] / 32767;
+    for (let i = 0; i < m.count; i++) for (let k = 0; k < 3; k++) nor[i * 3 + k] = raw[i * 4 + k] / 32704;
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    const sky = new Uint8Array(m.count * 2); // open sky: the part alone, and with its neighbours
+    for (let i = 0; i < m.count; i++) { sky[i * 2] = raw[i * 4 + 3] & 255; sky[i * 2 + 1] = (raw[i * 4 + 3] >> 8) & 255; }
+    g.setAttribute('sky', new THREE.BufferAttribute(sky, 2, true));
     g.setIndex(new THREE.BufferAttribute(new (m.wide ? Uint32Array : Uint16Array)(buffer, base + m.i, m.tris), 1));
     g.computeBoundingSphere();
     if (!out.has(m.link)) out.set(m.link, []);
@@ -164,7 +167,7 @@ export async function loadRobot(materials, onProgress = () => {}) {
   const gaps = (k) => { for (const m of mounts) m.mount.position.copy(m.home).addScaledVector(m.gap, k); };
   const explode = (x) => {
     const covers = span(x, 0, 0.55);
-    for (const m of meshes) if (m.userData.home) m.position.copy(m.userData.home).addScaledVector(m.userData.move, covers);
+    for (const m of meshes) if (m.userData.home && !m.userData.fly && !m.userData.gone) m.position.copy(m.userData.home).addScaledVector(m.userData.move, Math.max(covers, m.userData.off ?? 0));
     gaps(1.3 * span(x, 0.12, 0.75));
     return { out: span(x, 0.28, 0.85), spread: span(x, 0.5, 1) };
   };

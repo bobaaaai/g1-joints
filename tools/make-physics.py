@@ -24,5 +24,12 @@ s=s.replace('</contact>',pairs+'</contact>')
 s=s.replace('<worldbody>','<worldbody><geom name="floor" type="plane" size="0 0 0.01"/>',1)
 key=re.search(r'<keyframe>.*?</keyframe>',open('scene_mjx_feetonly_flat_terrain.xml').read(),re.S).group(0)
 s=re.sub(r'\s*<keyframe>.*?</keyframe>','',s,flags=re.S).replace('</mujoco>',key+'</mujoco>')
+N=3 # balls to throw
+balls=''.join(f'<body name="ball{i}" pos="{8+i} 8 0.12"><freejoint/><geom name="ball{i}" type="sphere" size="0.11" mass="1.6"/></body>' for i in range(N))
+s=s.replace('</worldbody>',balls+'</worldbody>')
+hit=names+['left_foot','right_foot']
+s=s.replace('</contact>',''.join(f'<pair geom1="ball{i}" geom2="{n}" condim="1" solref="0.01 0.6"/>' for i in range(N) for n in hit)+''.join(f'<pair geom1="ball{i}" geom2="floor" condim="4" friction="0.6 0.6 0.003" solref="0.012 0.35"/>' for i in range(N))+'</contact>')
+tail=' '.join(f'{8+i} 8 0.12 1 0 0 0' for i in range(N))
+s=re.sub(r'(<key name="[a-z_]+"\s+qpos="[^"]*?)\s*"',lambda m:m.group(1)+' '+tail+'"',s)
 s=re.sub(r'\n\s*\n+','\n',s)
 open('g1-physics.xml','w').write(s); print(len(s))

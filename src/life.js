@@ -1,4 +1,4 @@
-import { COMMANDS } from './commands.js';
+import { COMMANDS as BOOK } from './commands.js';
 
 // The robot lives in MuJoCo. Two controllers share its 29 motors:
 //   steady  holds a pose with both feet planted and keeps the centre of mass over them
@@ -11,7 +11,10 @@ const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const kind = (n) => (/knee|hip/.test(n) ? 0 : /ankle/.test(n) ? 1 : /waist/.test(n) ? 2 : /wrist/.test(n) ? 4 : 3);
 const STEADY = [[260, 6], [120, 3], [220, 6], [60, 2], [12, 0.4]];
 const WALKER = [[75, 0], [20, 0], [75, 0], [75, 0], [2, 0]];
-export const WALKS = { walk: { label: 'Walk', doing: 'Walking', go: [0.7, 0, 0] }, turn: { label: 'Turn', doing: 'Turning', go: [0.25, 0, 0.9] } };
+const COMMANDS = BOOK;
+export const WALKS = { walk: { label: 'Walk', doing: 'Walking', go: [0.7, 0, 0] }, turn: { label: 'Turn left', doing: 'Turning left', go: [0.2, 0, 0.9] },
+  back: { label: 'Back up', doing: 'Backing up', go: [-0.5, 0, 0] }, left: { label: 'Step left', doing: 'Stepping left', go: [0, 0.45, 0] }, right: { label: 'Step right', doing: 'Stepping right', go: [0, -0.45, 0] },
+  turnright: { label: 'Turn right', doing: 'Turning right', go: [0.2, 0, -0.9] }, run: { label: 'Hurry', doing: 'Hurrying', go: [1, 0, 0] }, march: { label: 'March', doing: 'Marching on the spot', go: [0, 0, 0] } };
 
 function readBrain(floats) {
   const sizes = [103, 512, 256, 128, 58];
@@ -48,7 +51,7 @@ export function makeLife(mj, xml, floats, order) {
   const gains = (set) => names.forEach((n, i) => { const [p, d] = set ? set[kind(n)] : [0, 0]; model.actuator_gainprm[i * 10] = p; model.actuator_biasprm[i * 10 + 1] = -p; model.actuator_biasprm[i * 10 + 2] = -d; });
 
   mj.mj_resetDataKeyframe(model, data, 1);
-  const rest = Array.from(data.qpos.slice(7));
+  const rest = Array.from(data.qpos.slice(7, 36));
   const s = { mode: 'steady', command: 'stand', since: 0, clock: 0, calm: 0, down: 0, lift: 0, home: [0, 0, 0], from: rest.slice(), last: Array(29).fill(0), phase: [0, PI], ex: 0, ey: 0, sx: 0, sy: 0, vx: 0, vy: 0, split: 0, fresh: 3, pull: null, go: [0, 0, 0], ticks: 0 };
 
   const heading = () => { const q = data.qpos; return atan2(2 * (q[3] * q[6] + q[4] * q[5]), 1 - 2 * (q[5] ** 2 + q[6] ** 2)); };
@@ -56,8 +59,8 @@ export function makeLife(mj, xml, floats, order) {
   const split = () => { const x = data.xpos, a = heading(); return (x[FOOT[0] * 3] - x[FOOT[1] * 3]) * cos(a) + (x[FOOT[0] * 3 + 1] - x[FOOT[1] * 3 + 1]) * sin(a); };
   const enter = (mode) => {
     s.split = mode === 'steady' && s.mode === 'walker' ? split() : 0; // feet stay where they landed
-    s.mode = mode; s.since = 0; s.calm = 0;
-    s.from = Array.from(data.qpos.slice(7)); s.sx = s.sy = s.vx = s.vy = 0; s.fresh = 3;
+    s.mode = mode; s.stopping = false; s.since = 0; s.calm = 0;
+    s.from = Array.from(data.qpos.slice(7, 36)); s.sx = s.sy = s.vx = s.vy = 0; s.fresh = 3;
     if (mode === 'walker') { s.last.fill(0); s.go = [0, 0, 0]; s.phase = data.xpos[FOOT[0] * 3 + 2] > data.xpos[FOOT[1] * 3 + 2] ? [0, PI] : [PI, 0]; s.phase = s.phase.map((p) => (p === PI ? -PI : p)); }
     gains(mode === 'steady' || mode === 'lift' ? STEADY : mode === 'walker' ? WALKER : null);
   };
@@ -93,6 +96,7 @@ export function makeLife(mj, xml, floats, order) {
   const walker = (dt) => {
     const want = WALKS[s.command]?.go;
     let go = want;
+    if (go && s.command === 'march') { const v = data.sensordata; go = [clamp(-0.8 * v[LV], -0.4, 0.4), clamp(-0.8 * v[LV + 1], -0.3, 0.3), 0]; }
     if (!go) { // hold the spot: creep back against its own drift
       const v = data.sensordata;
       go = [clamp(-0.9 * v[LV], -0.5, 0.5), clamp(-0.9 * v[LV + 1], -0.4, 0.4), 0];
@@ -159,15 +163,19 @@ export function makeLife(mj, xml, floats, order) {
     for (let k = 0; k < 3; k++) { F[body * 6 + k] += f[k]; F[body * 6 + 3 + k] += T[k]; }
   };
 
+  const BALLS = [0, 1, 2].map((i) => id('mjOBJ_BODY', `ball${i}`));
+  let nextBall = 0;
+  const toss = (from, v) => { const i = nextBall++ % 3, q = 36 + i * 7, d = 35 + i * 6; data.qpos.set([...from, 1, 0, 0, 0], q); data.qvel.set([...v, 6, 3, 0], d); return i; };
   const reset = () => { mj.mj_resetDataKeyframe(model, data, 1); s.command = 'stand'; s.pull = null; enter('steady'); mj.mj_forward(model, data); };
   reset();
-  const place = (x, y, yaw) => { reset(); const q = data.qpos; q[0] = x; q[1] = y; q[3] = cos(yaw / 2); q[4] = q[5] = 0; q[6] = sin(yaw / 2); mj.mj_forward(model, data); };
+  const place = (x, y, yaw) => { reset(); nextBall = 0; const q = data.qpos; q[0] = x; q[1] = y; q[3] = cos(yaw / 2); q[4] = q[5] = 0; q[6] = sin(yaw / 2); mj.mj_forward(model, data); };
   return {
-    state: s, data, names, bodies, step, reset, raise, place,
+    state: s, data, names, bodies, toss, balls: BALLS, feet: () => [data.xpos[FOOT[0] * 3 + 2], data.xpos[FOOT[1] * 3 + 2]], step, reset, raise, place,
     command(name) {
       if (name === 'off') { if (s.mode !== 'off') { s.command = 'off'; enter('off'); s.down = 0; } return; }
       if (s.mode === 'off' || s.mode === 'fallen') { if (s.down > 0.4) raise(); return; }
       if (s.mode === 'lift' || name === s.command) return;
+      s.stopping = s.mode === 'walker' && !!WALKS[s.command] && !WALKS[name];
       s.command = name;
       if (s.mode === 'steady') { s.from = Array.from(data.ctrl); s.since = 0; }
     },

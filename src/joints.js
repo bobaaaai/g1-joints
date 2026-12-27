@@ -15,6 +15,9 @@ const STAND = {
 };
 const DOWN = [0, 0, -1], UP = [0, 0, 1], FRONT = [1, 0, 0], BACK = [-1, 0, 0];
 
+// The robot as you meet it: standing, nothing selected.
+export const HOME = { az: 56, el: 5, dist: 4, y: 0.665, near: 0, pose: { ...Object.fromEntries(Object.entries(STAND).map(([k, v]) => [k.replace('near', 'left').replace('far', 'right'), v])), left_elbow: 70, right_elbow: 70, left_hip_pitch: -10, right_hip_pitch: -10, left_knee: 20, right_knee: 20, left_ankle_pitch: -10, right_ankle_pitch: -10, left_ankle_roll: -5, right_ankle_roll: 5 } };
+
 export const KINDS = {
   hip_pitch: { part: 'hip', does: 'Swings the whole leg', ref: DOWN, r: 0.3, side: 0.13, az: 72, dist: 4.5, y: 0.68, pose: { ...KICK, near_hip_pitch: -52, near_knee: 6, near_ankle_pitch: 0, near_shoulder_pitch: 62, near_shoulder_roll: 30 } },
   hip_roll: { part: 'hip', does: 'Lifts the leg out to the side', ref: DOWN, r: 0.3, side: 0.12, az: 16, dist: 4.5, y: 0.7, pose: { ...STAND, near_hip_pitch: 0, near_hip_roll: 48, near_knee: 0, near_ankle_pitch: 0, far_hip_roll: -6, waist_roll: -6, near_shoulder_roll: 60, near_shoulder_pitch: 0, far_shoulder_roll: -52, far_shoulder_pitch: 0, near_elbow: 80, far_elbow: 80 } },
