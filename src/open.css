@@ -1,0 +1,50 @@
+.open main { background: radial-gradient(60% 75% at 55% 42%, #b4d2f8, transparent 100%), linear-gradient(var(--ground) 0 74%, var(--floor) 100%); }
+.open .bar { left: var(--pad); right: var(--pad); opacity: 1 !important; }
+.open .row { display: flex; gap: .5rem; align-items: center; }
+.open :is(#ways, .tools) { display: flex; gap: 2px; padding: 4px; border-radius: 99px; background: #fff; }
+.open :is(#ways, .tools) button { padding: .85rem 1.1rem; border-radius: 99px; transition: background .25s, color .25s, scale .3s var(--ease); }
+.open :is(#ways, .tools) button:hover { background: #dbe8f9; }
+.open :is(#ways, .tools) button:active, .pick:active { scale: .95; }
+.open :is(#ways, .tools) button[aria-pressed=true] { background: var(--ink); color: #fff; }
+.pick { padding: 1.1rem 1.5rem; border-radius: 99px; background: #d93408; color: #fff; font-weight: 500; font-size: .9375rem; line-height: 1; cursor: pointer; white-space: nowrap; transition: background .2s, scale .3s var(--ease); }
+.pick:hover { background: #b52a04; }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#file:focus-visible { outline: none; }
+.row:has(#file:focus-visible) .pick { outline: 3px solid var(--ink); outline-offset: 3px; }
+.open .card { bottom: calc(var(--pad) + 5rem); width: min(24rem, 30vw); }
+.open .card h2 { font-size: clamp(1.5rem, 2vw, 2.25rem); line-height: 1.08; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.open #does { font-variant-numeric: tabular-nums; }
+
+.list { position: absolute; z-index: 3; right: var(--pad); top: calc(var(--pad) + 3.4rem); bottom: calc(var(--pad) + 5rem); width: min(25rem, 34vw); display: flex; flex-direction: column; background: #fff; border-radius: 18px; overflow: hidden; }
+.list[hidden] { display: none; }
+.list header, .list footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 1.25rem; }
+.list h2 { font-size: 1.25rem; letter-spacing: -.02em; line-height: 1.2; }
+.list footer { padding: .8rem 1.25rem; border-top: 1px solid #d5e2f4; }
+.list footer p { font-size: .8125rem; color: var(--muted); text-align: right; line-height: 1.35; }
+.list :is(#csv, #shut) { padding: .7rem 1rem; border-radius: 99px; background: #e6effb; }
+.list :is(#csv, #shut):hover { background: #cfe0f7; }
+#rows { overflow-y: auto; flex: 1; overscroll-behavior: contain; }
+#rows button { display: grid; grid-template-columns: 2.6rem 1fr; gap: 0 .6rem; width: 100%; padding: .6rem 1.25rem; text-align: left; white-space: normal; line-height: 1.3; font-size: .9375rem; content-visibility: auto; }
+#rows button:hover { background: #eef4fc; }
+#rows button[aria-pressed=true] { background: var(--ink); color: #fff; }
+#rows b { font-weight: 600; font-variant-numeric: tabular-nums; }
+#rows span { overflow-wrap: anywhere; }
+#rows small { grid-column: 2; font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+#rows button[aria-pressed=true] small { color: #c4d4ee; }
+.drop { position: absolute; z-index: 9; inset: .75rem; display: grid; place-items: center; border-radius: 24px; border: 4px solid var(--signal); background: #dceafbcc; font-size: clamp(2rem, 5vw, 4rem); font-weight: 600; letter-spacing: -.03em; pointer-events: none; }
+.drop[hidden] { display: none; }
+
+@media (max-aspect-ratio: 9/10) {
+  .open #stage { mask-image: none; }
+  .open .row { flex-wrap: wrap; padding: 0 var(--pad); gap: .4rem; }
+  .open #ways { flex: 1; } .open #ways button { flex: 1; }
+  .open .tools { background: none; padding: 0; gap: .4rem; order: 3; width: 100%; }
+  .open .tools button { background: #fff; flex: 1; padding: .8rem; }
+  .open :is(#ways) button { padding: .75rem .6rem; font-size: .875rem; }
+  .pick { padding: 1rem 1.1rem; font-size: .875rem; }
+  .open .bar { left: 0; right: 0; }
+  .open .card { bottom: calc(1.5rem + var(--bar, 7rem)); width: auto; display: block; }
+  .open .card h2 { font-size: 1.125rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .list { left: var(--pad); right: var(--pad); width: auto; top: auto; bottom: calc(1.5rem + var(--bar, 7rem)); height: 52dvh; }
+  .list header, .list footer { padding: .7rem 1rem; } #rows button { padding: .6rem 1rem; }
+}

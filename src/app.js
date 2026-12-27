@@ -256,7 +256,7 @@ const MOOD = {
   walker: 'Taking steps to catch its balance.', fallen: 'It fell. Two ropes will lift it by the shoulder loops.', lift: 'Hoisted by its shoulder loops, the way test stands do it.',
   off: 'No current in the motors, so nothing holds it up. Press Stand to lift it.', hang: 'Its leg is broken, so the ropes hold it. It still does what it can. Put the leg back and it stands up.',
 };
-const HOWTO = coarse ? 'Real physics. Drag a limb to shove it.' : 'Real physics. Grab any limb and shove it.';
+const HOWTO = coarse ? 'Drag a limb to shove it.' : 'Real physics. Grab any limb and shove it.';
 
 // ---------- card
 function card() {
@@ -295,9 +295,9 @@ function card() {
     facts([['From Unitree’s open model', `${REAL} parts`], ['Drawn by us', `${DRAWN} parts`]]);
     acts.append(button('Put it back together', whole, 'main'));
   } else if (mode === 'joint' && !joint) {
-    say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap' : 'Click'} any part to see what it does and take it off. ${coarse ? 'Tap' : 'Click'} a white dot to see how a joint turns. ${coarse ? 'Pinch' : 'Scroll'} to look closer.`);
+    say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap any part to take it off.' : 'Click any part to see what it does and take it off. Click a white dot to see how a joint turns. Scroll to look closer.'}`);
     facts([['Joints', '29'], ['Parts to take off', String(REAL)], ['Weight', `${robot.mass.toFixed(0)} kg`]]);
-    acts.append(button('Take it all apart', () => setApart(1), 'main'), ...COATS.map(([name, hex]) => { const b = button('', () => { wear(hex); sound.click(); card(); }, 'coat'); b.style.setProperty('--coat', hex); b.setAttribute('aria-label', `${name} panels`); b.setAttribute('aria-pressed', hex === coat); return b; }));
+    acts.append(button('Take it all apart', () => setApart(1), 'main'), button('Take apart your own 3D file', () => { location.href = 'open/'; }), ...COATS.map(([name, hex]) => { const b = button('', () => { wear(hex); sound.click(); card(); }, 'coat'); b.style.setProperty('--coat', hex); b.setAttribute('aria-label', `${name} panels`); b.setAttribute('aria-pressed', hex === coat); return b; }));
   } else if (mode === 'joint') {
     say($('#name'), nameOf(current)); say($('#does'), doesOf(current));
     facts([['Torque limit', `${joint.torque} N·m`], ['Weight it moves', `${joint.mass.toFixed(1)} kg`]]);
@@ -869,7 +869,8 @@ const sizes = new ResizeObserver(() => measure());
 for (const q of ['#tray', '#reply', '#talk', '#card']) sizes.observe($(q));
 function frameCamera(dt) {
   const { w, h } = stage.size, tall = w / h < 0.9;
-  const fit = tall ? Math.max(1.12, 0.74 / (w / h)) : Math.max(1, 1.62 / (w / h));
+  const roof = 74, room = Math.max(160, h - panelTop - roof - 6); // free space between the links and the panel on a phone
+  const fit = tall ? Math.max(0.68 / (w / h), (chosen ? 1.05 : 1.46) * h / (room * 0.425) / (chosen ? 3.2 : 4)) : Math.max(1, 1.62 / (w / h));
   const to = (a, b, k = 4.2) => (dt === null ? b : damp(a, b, k, dt));
   let az, el, dist, want, shift = 0.09;
   const at = V3(base.x, 0, -base.y);
@@ -917,7 +918,7 @@ function frameCamera(dt) {
   camera.position.set(Math.cos(cam.az) * Math.cos(cam.el), Math.sin(cam.el), -Math.sin(cam.az) * Math.cos(cam.el)).multiplyScalar(cam.dist / lens.now).add(cam.aim).add(lens.at);
   camera.position.y = Math.max(0.03, camera.position.y);
   camera.lookAt(spot.copy(cam.aim).add(lens.at));
-  camera.setViewOffset(w, h, -w * cam.shift, tall ? h * 0.14 : h * lerp(0.045, 0.075, Math.max(apart, mode === 'alive' ? 0.8 : 0)), w, h);
+  camera.setViewOffset(w, h, -w * cam.shift, tall ? h / 2 - roof - room / 2 : h * lerp(0.045, 0.075, Math.max(apart, mode === 'alive' ? 0.8 : 0)), w, h);
   if (window.film) { const f = window.film; camera.position.set(...f.eye); camera.lookAt(...f.at); camera.fov = f.fov ?? 24; camera.setViewOffset(w, h, -w * (f.x ?? 0), -h * (f.y ?? 0), w, h); } // directed shots for the trailer
   camera.near = 0.02;
   camera.updateProjectionMatrix();

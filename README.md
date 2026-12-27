@@ -19,6 +19,20 @@ A Unitree G1 humanoid in your browser. Take it apart down to the motor screws, c
 
 Taking things off has consequences. White panels only cover the frame, so nothing happens. Take out a piece of the frame and everything below it falls off: the simulation is rebuilt on the spot, the leg lies on the floor and the robot falls. Take out a motor and the joint goes limp. Take out the battery and it collapses.
 
+## Take apart your own file
+
+**https://bobaaaai.github.io/g1-joints/open/**
+
+![A robot arm laid out on the floor as 267 parts](public/preview-open.png)
+
+Drop in a STEP, IGES, STL, OBJ or GLB file. The page splits it into parts, spreads them out or lays them flat on the floor, counts the copies and measures each one. You can hide everything but one part, save any part as STL and download the parts list as CSV. The file is read in your browser and is never uploaded.
+
+- STEP keeps names from the CAD program. The other formats are split wherever two solids do not touch, so a model exported as one fused piece stays in one piece.
+- Large assemblies take time: 20 MB of STEP took about a minute on our test machine.
+- Textures are not shown, and GLB files packed with Draco are refused.
+
+The code is in `src/open.js` (the page) and `src/read.js` (the file reader, in a worker).
+
 ## Run it
 
 ```bash
@@ -38,6 +52,14 @@ npm run dev
 | Standing moves and balance | `src/life.js` and `src/commands.js` |
 | Inner frame, computer, cables, insides of the motors, face plate, colours | Our drawing. Unitree does not publish these |
 
+## Another robot
+
+[AGENTS.md](AGENTS.md) has notes for building the walking page around a different robot. Nobody has done it yet, so expect gaps.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The robot models, the physics engine, the walking controller, the CAD reader and the font keep their own licences, listed below.
+
 ## Credits
 
-G1 model © Unitree Robotics, BSD 3-Clause, see [UNITREE-LICENSE.txt](public/UNITREE-LICENSE.txt). MuJoCo and MuJoCo Playground are by Google DeepMind, Apache-2.0, see [NOTICE.txt](public/NOTICE.txt). Archivo font: SIL Open Font License. Not affiliated with Unitree or Google.
+G1 model © Unitree Robotics, BSD 3-Clause, see [UNITREE-LICENSE.txt](public/UNITREE-LICENSE.txt). MuJoCo and MuJoCo Playground are by Google DeepMind, Apache-2.0, see [NOTICE.txt](public/NOTICE.txt). The arm on the second page is the [SO-101](https://github.com/TheRobotStudio/SO-ARM100) by The Robot Studio, Apache-2.0. CAD files are read by [occt-import-js](https://github.com/kovacsv/occt-import-js) and Open CASCADE, LGPL-2.1, shipped unmodified. Archivo font: SIL Open Font License. Not affiliated with Unitree or Google.

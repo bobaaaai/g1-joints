@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Take Any 3D File Apart</title>
+<meta name="description" content="Open a STEP, STL, OBJ or GLB file. It comes apart in your browser, with every part measured and counted. Nothing is uploaded.">
+<link rel="canonical" href="https://bobaaaai.github.io/g1-joints/open/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bobaaaai.github.io/g1-joints/open/">
+<meta property="og:title" content="Drop in a 3D file. Take it apart.">
+<meta property="og:description" content="STEP, STL, OBJ or GLB. Every part measured and counted, in your browser. Nothing is uploaded.">
+<meta property="og:image" content="https://bobaaaai.github.io/g1-joints/preview-open.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8fb9ee">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%238fb9ee'/%3E%3Cpath d='M6 12a10 10 0 0 0 20 0' fill='none' stroke='%23ff4b1f' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/open.css">
+</head>
+<body class="open">
+<main>
+  <h1>Drop in a 3D file. Take&nbsp;it&nbsp;apart.</h1>
+  <canvas id="stage" role="img" aria-label="3D view of the open file. The parts list has the same content as text."></canvas>
+  <section class="card" id="card">
+    <div aria-live="polite"><h2 id="name"></h2><p id="does"></p></div>
+    <div id="actions"></div>
+  </section>
+  <section class="list" id="list" aria-label="Parts list" hidden>
+    <header><h2 id="total"></h2><button type="button" id="shut" aria-label="Close the parts list">Close</button></header>
+    <ol id="rows"></ol>
+    <footer><button type="button" id="csv">Download the list</button><p id="units"></p></footer>
+  </section>
+  <section class="bar" aria-label="Controls">
+    <p id="reply" aria-live="polite" hidden></p>
+    <div class="row">
+      <div id="ways" role="group" aria-label="How to show it">
+        <button type="button" data-way="whole" aria-pressed="true">Whole</button><button type="button" data-way="apart" aria-pressed="false">Apart</button><button type="button" data-way="laid" aria-pressed="false">Laid out</button>
+      </div>
+      <div class="tools"><button type="button" id="parts">Parts list</button><button type="button" id="shot">Save picture</button></div>
+      <label class="pick" for="file">Open your file</label><input id="file" type="file" accept=".step,.stp,.iges,.igs,.stl,.obj,.glb">
+    </div>
+  </section>
+  <div class="corner"><a href="https://x.com/bobaaa_ai" target="_blank" rel="noopener">@bobaaa_ai</a><a href="../">The robot</a></div>
+  <details class="about">
+    <summary>About</summary>
+    <div>
+      <p>Opens STEP, IGES, STL, OBJ and GLB. The file is read by the page itself and never leaves your device. STEP keeps the names from the CAD program, the other formats are split wherever two solids do not touch.</p>
+      <p>Sizes are the tightest box around each part. STL and OBJ carry no units, so they are read as millimetres, or as metres when the whole model would be smaller than 3 mm. Pictures on surfaces are not shown.</p>
+      <p>The arm on screen is the <a href="https://github.com/TheRobotStudio/SO-ARM100">SO-101</a>, an open robot arm by The Robot Studio (Apache 2.0). CAD files are read by <a href="https://github.com/kovacsv/occt-import-js">occt-import-js</a> and Open CASCADE (LGPL 2.1).</p>
+      <p>Made by <a href="https://x.com/bobaaa_ai">@bobaaa_ai</a> with Claude. <a href="https://github.com/bobaaaai/g1-joints">Source code</a>, MIT.</p>
+    </div>
+  </details>
+  <p id="tip" hidden></p>
+  <p class="drop" id="drop" hidden>Drop it here</p>
+  <p class="failed">The 3D view did not start. It needs a browser with WebGL 2.</p>
+</main>
+<script type="module" src="/src/open.js"></script>
+</body>
+</html>

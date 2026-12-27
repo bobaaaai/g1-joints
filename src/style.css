@@ -213,4 +213,22 @@ nav:focus-within { opacity: 1; }
 }
 h1 .touch { display: none; }
 @media (pointer: coarse) { h1 .touch { display: inline; } h1 .mouse { display: none; } }
+/* Phones: the robot gets the screen, words get one line. */
+@media (max-aspect-ratio: 9/10) {
+  h1 { top: .8rem; font-size: clamp(1rem, 4.7vw, 1.5rem); font-weight: 600; max-width: none; white-space: nowrap; }
+  .corner, .guide, .about { top: 2.35rem; }
+  .corner { gap: .9rem; }
+  .corner :is(a, button), .guide summary, .about summary { font-size: .875rem; font-weight: 500; padding: .2rem 0; line-height: 1.5; text-decoration-thickness: 1px; }
+  .guide { right: calc(var(--pad) + 3.5rem); width: auto; }
+  .guide[open] ol { position: absolute; right: -3.5rem; width: 15.5rem; }
+  h2 { font-size: 1.375rem; letter-spacing: -.02em; }
+  #does { font-size: .875rem; line-height: 1.4; }
+  #facts { display: none; }
+  [data-mode=home] h2, #actions .coat { display: none; }
+  [data-mode=home] #actions button { flex: auto; }
+  [data-mode=alive] #does { display: none; }
+  .card { bottom: calc(1.5rem + var(--bar, 7rem)); }
+  #talk button { padding: .7rem 1.1rem; }
+  #commands button { padding: .6rem .8rem; font-size: .875rem; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
