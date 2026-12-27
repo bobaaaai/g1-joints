@@ -166,6 +166,7 @@ function move(dt) {
 // ---------- camera: turns with a drag, frames whatever is on screen by itself
 const lens = { az: 0.62, el: 0.26, dist: 4, look: V3(0, 0.5, 0), zoom: 1, free: false, goal: { az: 0.62, el: 0.26, dist: 4, look: V3(0, 0.5, 0) } };
 const room = () => {
+  if (window.frameRoom) return window.frameRoom; // set by the film script
   const { w, h } = stage.size, bar = $('.bar').getBoundingClientRect(), card = $('#card').getBoundingClientRect();
   root.style.setProperty('--bar', `${Math.round(h - bar.top)}px`);
   if (tall()) return { l: 10, r: w - 10, t: 74, b: (card.height > 8 ? card.top : bar.top) - 10 };
@@ -333,6 +334,7 @@ function open(f) {
   worker.onerror = () => end('This file could not be read. It may be too large for this device.');
   f.arrayBuffer().then((buffer) => worker?.postMessage({ name: f.name, buffer }, [buffer]), () => end('This file could not be read.'));
 }
+if (coarse) $('#file').removeAttribute('accept'); // phones grey out file types they do not know
 $('#file').addEventListener('change', (e) => { open(e.target.files[0]); e.target.value = ''; });
 let over = 0;
 addEventListener('dragenter', (e) => { e.preventDefault(); over++; $('#drop').hidden = false; });
