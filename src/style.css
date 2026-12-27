@@ -99,6 +99,9 @@ button { font: 500 .9375rem/1 Archivo, system-ui, sans-serif; color: var(--ink);
 #actions:empty { display: none; }
 #actions button { padding: .75rem 1rem; border-radius: 99px; background: #fff; transition: background .2s, scale .3s var(--ease); }
 #actions button:hover { background: #dbe8f9; }
+#actions .coat { width: 2.4rem; height: 2.4rem; padding: 0; background: var(--coat); border: 3px solid #fff; }
+#actions .coat:hover { background: var(--coat); scale: 1.1; }
+#actions .coat[aria-pressed=true] { box-shadow: 0 0 0 3px var(--ink); }
 #actions .main { background: #d93408; color: #fff; }
 #actions .main:hover { background: #b52a04; }
 

@@ -68,6 +68,14 @@ for (const [link, f] of Object.entries(frames())) {
 const ORANGE = new THREE.Color('#ff4b1f');
 for (const m of robot.meshes) { Object.assign(m.userData, { parent: m.parent, homeQ: m.quaternion.clone(), homeS: m.scale.clone(), off: 0, offTo: 0 }); m.material.emissive = new THREE.Color(0, 0, 0); m.userData.paint = m.material.color.clone(); }
 
+// Five coats of paint for the panels.
+const COATS = [['Cloud', '#eceef0'], ['Graphite', '#2b2e35'], ['Signal', '#ff4d1c'], ['Lagoon', '#1f62d8'], ['Moss', '#8aa45a']];
+let coat = '#eceef0';
+function wear(hex) {
+  coat = hex;
+  for (const m of robot.meshes) if (m.userData.part?.finish === 'shell') { m.userData.paint.set(hex); m.material.color.set(hex); m.userData.glow = 0; }
+  try { localStorage.setItem('coat', hex); } catch { /* private */ }
+}
 const motors = makeMotors(robot);
 scene.add(motors.group);
 const REAL = robot.meshes.length - 1 - framed.size, DRAWN = motors.pieces + 1;
@@ -289,7 +297,7 @@ function card() {
   } else if (mode === 'joint' && !joint) {
     say($('#name'), 'Unitree G1'); say($('#does'), `${coarse ? 'Tap' : 'Click'} any part to see what it does and take it off. ${coarse ? 'Tap' : 'Click'} a white dot to see how a joint turns. ${coarse ? 'Pinch' : 'Scroll'} to look closer.`);
     facts([['Joints', '29'], ['Parts to take off', String(REAL)], ['Weight', `${robot.mass.toFixed(0)} kg`]]);
-    acts.append(button('Take it all apart', () => setApart(1), 'main'));
+    acts.append(button('Take it all apart', () => setApart(1), 'main'), ...COATS.map(([name, hex]) => { const b = button('', () => { wear(hex); sound.click(); card(); }, 'coat'); b.style.setProperty('--coat', hex); b.setAttribute('aria-label', `${name} panels`); b.setAttribute('aria-pressed', hex === coat); return b; }));
   } else if (mode === 'joint') {
     say($('#name'), nameOf(current)); say($('#does'), doesOf(current));
     facts([['Torque limit', `${joint.torque} N·m`], ['Weight it moves', `${joint.mass.toFixed(1)} kg`]]);
@@ -910,6 +918,7 @@ function frameCamera(dt) {
   camera.position.y = Math.max(0.03, camera.position.y);
   camera.lookAt(spot.copy(cam.aim).add(lens.at));
   camera.setViewOffset(w, h, -w * cam.shift, tall ? h * 0.14 : h * lerp(0.045, 0.075, Math.max(apart, mode === 'alive' ? 0.8 : 0)), w, h);
+  if (window.film) { const f = window.film; camera.position.set(...f.eye); camera.lookAt(...f.at); camera.fov = f.fov ?? 24; camera.setViewOffset(w, h, -w * (f.x ?? 0), -h * (f.y ?? 0), w, h); } // directed shots for the trailer
   camera.near = 0.02;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
@@ -1153,6 +1162,7 @@ say($('#count'), `${REAL} parts from Unitree’s open model, ${DRAWN} drawn by u
 
 if (!wide.matches) $('#guide').open = false;
 stage.resize(innerWidth, innerHeight);
+try { const c = localStorage.getItem('coat'); if (COATS.some(([, h]) => h === c)) wear(c); } catch { /* private */ }
 if (fromHash()) select(fromHash(), { instant: true }); else goHome({ instant: true });
 measure();
 place(1e-3);
@@ -1163,7 +1173,7 @@ if (query.has('still')) {
   // Frame by frame, for recording: g1.step(seconds, draw)
   sweep?.update(9, false);
   tick(1e-3);
-  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, game: startGame, strip: (n) => strip({ mesh: robot.meshes.find((m) => m.name === n) }), link: robotLink, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), part2: (n) => remove(robot.meshes.filter((m) => m.name === n)), sever, open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, lens, cam, get life() { return life; } };
+  window.g1 = { step: tick, select, order, wake, apart: (x, now) => { setApart(x); if (now) apart = x; }, say: (t) => { $('#say').value = t; $('#talk').requestSubmit(); }, note: scene_, ball: throwBall, quiz: startQuiz, game: startGame, strip: (n) => strip({ mesh: robot.meshes.find((m) => m.name === n) }), link: robotLink, wear, robot, motors, stage, toss: (from, v) => { balls[life.toss(from, v)].visible = true; }, guess: (n) => guess({ mesh: robot.meshes.find((m) => m.name === n) }), put: (n) => restore(robot.meshes.filter((m) => m.name === n)), remove: (t) => remove(byWords(t)), part2: (n) => remove(robot.meshes.filter((m) => m.name === n)), sever, open: (id) => openMotor(motors.list.find((k) => k.joint.id === id)), whole, sound, look: (az, el) => { orbit.az = az; orbit.el = el; }, part: (name) => { chosen = name ? { mesh: robot.meshes.find((m) => m.name === name) } : null; card(); }, motor: (id, layer) => { chosen = { motor: motors.list.find((k) => k.joint.id === id), layer }; card(); }, lens, cam, get life() { return life; } };
 } else {
   let last = performance.now();
   const watched = !query.has('tier');
