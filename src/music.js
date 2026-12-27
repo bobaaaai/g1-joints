@@ -8,7 +8,7 @@ const BASS = [[0, 0], [3, 12], [6, 0], [10, 7], [11, 12], [14, 10]];
 const TUNE = [[0, 76], [3, 74], [6, 72], [10, 69], [16, 72], [19, 74], [22, 76], [26, 79], [32, 76], [35, 74], [38, 71], [42, 67], [48, 69], [54, 72], [58, 74]];
 
 export function makeSound() {
-  let ctx = null, out, noise, timer = 0, next = 0, step = 0, playing = false;
+  let ctx = null, out, noise, timer = 0, next = 0, step = 0, playing = false, live = false, hum = null, fx;
   const env = (g, t, a, peak, d) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); };
   const tone = (t, f, { type = 'sine', peak = 0.2, a = 0.005, d = 0.3, to, cut, bus = out } = {}) => {
     const o = ctx.createOscillator(), g = ctx.createGain();
@@ -33,7 +33,7 @@ export function makeSound() {
     const all = ctx.createDynamicsCompressor(); all.threshold.value = -14; all.ratio.value = 4;
     const master = ctx.createGain(); master.gain.value = 1;
     all.connect(master).connect(ctx.destination);
-    out = ctx.createGain(); out.connect(all);
+    out = ctx.createGain(); out.connect(all); fx = ctx.createGain(); fx.gain.value = 1.5; fx.connect(all);
     music = ctx.createGain(); music.connect(all);
     soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 2600;
     const echo = ctx.createDelay(1), back = ctx.createGain(), wet = ctx.createGain();
@@ -57,20 +57,39 @@ export function makeSound() {
   const loop = () => { while (next < ctx.currentTime + 0.18) { beat(step++, next); next += STEP; } };
   return {
     get playing() { return playing; },
+    get live() { return live; },
+    wake() {
+      if (!ctx) {
+        setup(new (window.AudioContext ?? window.webkitAudioContext)());
+        // One motor voice for the whole body: pitch and loudness follow how fast the joints turn.
+        const a = ctx.createOscillator(), b = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), n = ctx.createBufferSource(), nf = ctx.createBiquadFilter(), ng = ctx.createGain();
+        a.type = 'sawtooth'; b.type = 'triangle'; f.type = 'bandpass'; f.Q.value = 1.6; g.gain.value = 0; n.buffer = noise; n.loop = true; nf.type = 'bandpass'; nf.Q.value = 5; ng.gain.value = 0.35;
+        a.connect(f); b.connect(f); n.connect(nf).connect(ng).connect(g); f.connect(g).connect(fx); a.start(); b.start(); n.start();
+        hum = { a, b, f, nf, g };
+      }
+      ctx.resume(); live = true;
+    },
+    hush() { live = false; if (hum) hum.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); },
+    whirr(speed) {
+      if (!live || !hum) return;
+      const t = ctx.currentTime, k = Math.min(1, speed / 14), p = 105 + 330 * k;
+      hum.a.frequency.setTargetAtTime(p, t, 0.05); hum.b.frequency.setTargetAtTime(p * 3.02, t, 0.05); hum.f.frequency.setTargetAtTime(p * 3.4, t, 0.05); hum.nf.frequency.setTargetAtTime(1500 + 1900 * k, t, 0.05);
+      hum.g.gain.setTargetAtTime(k < 0.03 ? 0 : 0.035 + 0.1 * k, t, 0.06);
+    },
     play() {
-      if (!ctx) setup(new (window.AudioContext ?? window.webkitAudioContext)());
-      ctx.resume();
+      this.wake();
       if (playing) return;
       playing = true;
-      music.gain.cancelScheduledValues(ctx.currentTime); music.gain.setTargetAtTime(1, ctx.currentTime, 0.3);
+      music.gain.cancelScheduledValues(ctx.currentTime); music.gain.setTargetAtTime(0.8, ctx.currentTime, 0.3);
       next = ctx.currentTime + 0.06;
       timer = setInterval(loop, 60);
     },
     stop() { if (!playing) return; playing = false; clearInterval(timer); music.gain.setTargetAtTime(0, ctx.currentTime, 0.12); },
-    // Little noises of the robot, only while sound is on.
-    step(k) { if (playing) tone(ctx.currentTime, 92, { to: 48, peak: 0.22 * k, a: 0.002, d: 0.1 }); },
-    click() { if (playing) { hiss(ctx.currentTime, { peak: 0.16, d: 0.05, low: 3200, type: 'bandpass' }); tone(ctx.currentTime, 620, { to: 240, peak: 0.1, d: 0.08 }); } },
-    drop(k) { if (playing) { tone(ctx.currentTime, 260, { to: 120, peak: 0.2 * k, d: 0.12 }); hiss(ctx.currentTime, { peak: 0.09 * k, d: 0.07, low: 1500, type: 'bandpass' }); } },
+    step(k) { if (live) { tone(ctx.currentTime, 120, { to: 52, peak: 0.42 * k, a: 0.002, d: 0.11, bus: fx }); hiss(ctx.currentTime, { peak: 0.07 * k, d: 0.04, low: 900, type: 'bandpass', bus: fx }); } },
+    click() { if (live) { hiss(ctx.currentTime, { peak: 0.3, d: 0.05, low: 3200, type: 'bandpass', bus: fx }); tone(ctx.currentTime, 700, { to: 230, peak: 0.2, d: 0.08, bus: fx }); hiss(ctx.currentTime + 0.07, { peak: 0.16, d: 0.03, low: 4800, type: 'bandpass', bus: fx }); } },
+    drop(k) { if (live) { tone(ctx.currentTime, 340, { to: 150, peak: 0.34 * k, d: 0.13, bus: fx }); tone(ctx.currentTime, 910, { to: 760, peak: 0.1 * k, d: 0.16, bus: fx }); hiss(ctx.currentTime, { peak: 0.2 * k, d: 0.08, low: 1500, type: 'bandpass', bus: fx }); } },
+    crash() { if (live) { const t = ctx.currentTime; tone(t, 105, { to: 32, peak: 0.8, a: 0.002, d: 0.4, bus: fx }); hiss(t, { peak: 0.45, d: 0.22, low: 700, type: 'bandpass', bus: fx }); for (let i = 0; i < 4; i++) tone(t + 0.09 + i * 0.075, 420 + 190 * i, { to: 260 + 90 * i, peak: 0.15 - i * 0.03, d: 0.1, bus: fx }); } },
+    fanfare(good) { if (live) (good ? [72, 76, 79, 84] : [64, 60, 55]).forEach((n, i) => tone(ctx.currentTime + i * 0.11, hz(n), { type: 'triangle', peak: 0.3, d: 0.3, bus: fx })); },
     async render(seconds) { const c = new OfflineAudioContext(2, 44100 * seconds, 44100); setup(c); for (let i = 0; i * STEP < seconds; i++) beat(i, i * STEP); return c.startRendering(); },
   };
 }
